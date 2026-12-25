@@ -32,9 +32,11 @@ Shader "WarOfNyx/NyxFace"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "NyxLights.hlsl"
 
             TEXTURE2D(_FaceAtlas);
             SAMPLER(sampler_FaceAtlas);
@@ -96,6 +98,8 @@ Shader "WarOfNyx/NyxFace"
                 float ndl = saturate(dot(normalize(input.normalWS), light.direction) * 0.5 + 0.5);
                 float lit = lerp(0.72, 1.0, smoothstep(0.35, 0.6, ndl) * (0.6 + 0.4 * light.shadowAttenuation));
                 half3 color = c.rgb * lerp(_ShadeColor.rgb, light.color, lit) + c.rgb * SampleSH(input.normalWS) * 0.25;
+                // Faces are bright: a lamp would blow them out at full strength next to the darker clothes.
+                color += NyxAdditionalLightsToon(input.positionWS, input.positionCS, normalize(input.normalWS), c.rgb, _ShadeColor.rgb, 0.6) * 0.5;
                 if (part <= 1)
                 {
                     // Eyes catch a little extra light, and can glow (special moments).

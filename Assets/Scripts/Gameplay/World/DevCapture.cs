@@ -18,9 +18,28 @@ namespace WarOfNyx.Gameplay.World
     /// </summary>
     public sealed class DevCapture : MonoBehaviour
     {
+        private static readonly string[] PreservedPrefs = { "won.settings.v1", "won.profile.v1", "won.history.v1" };
+        private readonly System.Collections.Generic.Dictionary<string, string> _savedPrefs = new System.Collections.Generic.Dictionary<string, string>();
+
+        private void OnApplicationQuit()
+        {
+            foreach (var pair in _savedPrefs)
+            {
+                if (pair.Value == null)
+                    PlayerPrefs.DeleteKey(pair.Key);
+                else
+                    PlayerPrefs.SetString(pair.Key, pair.Value);
+            }
+            PlayerPrefs.Save();
+            Debug.Log("[WarOfNyx][DevCapture] saved settings, profile and history restored");
+        }
+
         private string _folder;
         private string _only = "all";
         private int _index;
+        private float _lobbySoak = 30f;
+        private int _lobbyTrips = 3;
+        private int _cutout;
 
         /// <summary>Starts a capture run when <c>-devCapture</c> is on the command line.</summary>
         public static bool TryStart(string[] args)
@@ -31,16 +50,28 @@ namespace WarOfNyx.Gameplay.World
                     folder = args[i + 1];
             if (string.IsNullOrEmpty(folder))
                 return false;
+            // Keep running when the window loses focus: a capture or soak must not pause because someone clicked elsewhere.
+            Application.runInBackground = true;
             var go = new GameObject("DevCapture");
             DontDestroyOnLoad(go);
             var capture = go.AddComponent<DevCapture>();
             capture._folder = folder;
+            // The player's own saved settings, profile and history are put back when the run ends: a capture run
+            // presses buttons that save (map, mode, character), and it must not leave this PC's game changed.
+            foreach (var key in PreservedPrefs)
+                capture._savedPrefs[key] = PlayerPrefs.HasKey(key) ? PlayerPrefs.GetString(key) : null;
             for (int i = 0; i < args.Length - 1; i++)
             {
                 if (args[i] == "-devCaptureOnly")
                     capture._only = args[i + 1]; // world | characters | imported | all
                 if (args[i] == "-devCharacter" && int.TryParse(args[i + 1], out int id) && AppServices.UserSettings != null)
                     AppServices.UserSettings.Data.characterId = id; // this run only (not saved)
+                if (args[i] == "-devLobbySoak" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float soak))
+                    capture._lobbySoak = soak;
+                if (args[i] == "-devLobbyTrips" && int.TryParse(args[i + 1], out int trips))
+                    capture._lobbyTrips = trips;
+                if (args[i] == "-devCutout" && int.TryParse(args[i + 1], out int cutout))
+                    capture._cutout = cutout;
             }
             return true;
         }
@@ -49,6 +80,13 @@ namespace WarOfNyx.Gameplay.World
         {
             Directory.CreateDirectory(_folder);
             Debug.Log($"[WarOfNyx][DevCapture] Writing screenshots to {Path.GetFullPath(_folder)}");
+            if (_only == "lobby")
+            {
+                yield return LobbyShowcase();
+                Debug.Log($"[WarOfNyx][DevCapture] Done: {_index} screenshots.");
+                Application.Quit(0);
+                yield break;
+            }
             if (_only == "menu")
             {
                 yield return MenuShowcase();
@@ -245,6 +283,191 @@ namespace WarOfNyx.Gameplay.World
                 yield return Capture($"menu_characters_{WarOfNyx.Characters.CharacterRoster.Get(i).Name}");
                 menu[0].BrowseCharacter(1);
             }
+        }
+
+        /// <summary>
+        /// The Tideglass Boathouse lobby on this PC: cold launch to interactive lobby, the home layout, the operator's
+        /// showcase idle, turning the operator, the suit panel (tap on the operator), settings and profile panels,
+        /// reduced motion (camera drift off), an optional display-cutout layout, frame time after an idle soak, and
+        /// memory across lobby -> offline match -> lobby round trips. Windows numbers, not a phone measurement.
+        /// </summary>
+        private IEnumerator LobbyShowcase()
+        {
+            yield return SceneManager.LoadSceneAsync(AppServices.Config.mainMenuScene, LoadSceneMode.Single);
+            var stage = UI.Lobby.BoathouseStage.Current;
+            for (int i = 0; i < 900 && (stage == null || !stage.Loaded); i++)
+            {
+                yield return null;
+                stage = UI.Lobby.BoathouseStage.Current;
+            }
+            if (stage == null)
+            {
+                Debug.LogError("[WarOfNyx][DevCapture] lobby: no boathouse (generated room missing: run project setup)");
+                yield break;
+            }
+            Debug.Log($"[WarOfNyx][DevCapture] lobby: cold launch to interactive lobby {stage.InteractiveAt:0.00} s " +
+                      $"(screen {Screen.width}x{Screen.height}, tier {AppServices.Graphics.CurrentTier})");
+            while (!stage.Dressed)
+                yield return null;
+            Debug.Log($"[WarOfNyx][DevCapture] lobby: dressing and reflections done at {Time.realtimeSinceStartup:0.00} s; {MemoryLine()}");
+            var menus = FindObjectsByTypeSafe<UI.MainMenu.MainMenuController>();
+            if (menus.Length == 0 || !menus[0].HasLobby)
+            {
+                Debug.LogError("[WarOfNyx][DevCapture] lobby: the menu did not build the boathouse lobby");
+                yield break;
+            }
+            var menu = menus[0];
+            float shownAt = Time.time;
+            yield return new WaitForSeconds(1.0f);
+            yield return Capture("lobby_home");
+
+            // The showcase idle starts 2.5 s after the operator appears: catch the wrist check.
+            while (Time.time - shownAt < 3.9f)
+                yield return null;
+            yield return Capture("lobby_showcase_wrist");
+            while (Time.time - shownAt < 4.6f)
+                yield return null;
+            yield return Capture("lobby_showcase_seal");
+            yield return new WaitForSeconds(2.5f);
+
+            // Drag-to-turn and reset.
+            for (int i = 0; i < 20; i++)
+            {
+                stage.Rotate(-22f);
+                yield return null;
+            }
+            yield return new WaitForSeconds(0.8f);
+            yield return Capture("lobby_turned");
+            stage.ResetView();
+            yield return new WaitForSeconds(1.0f);
+
+            // A tap on the operator opens the suit panel; browsing updates the live model.
+            var cam = Camera.main;
+            bool tapped = cam != null && stage.Operator != null && stage.TryTap(cam.WorldToScreenPoint(stage.Operator.position + Vector3.up * 1.1f));
+            Debug.Log($"[WarOfNyx][DevCapture] lobby: tap on the operator opened the suit panel: {tapped}");
+            yield return new WaitForSeconds(1.0f);
+            yield return Capture("lobby_suit");
+            menu.BrowseCharacter(1);
+            yield return new WaitForSeconds(1.5f);
+            yield return Capture("lobby_suit_browse");
+            menu.ShowHome();
+            yield return new WaitForSeconds(1.0f);
+            Debug.Log($"[WarOfNyx][DevCapture] lobby: back on the home screen the operator is {(stage.Operator != null ? stage.Operator.name : "missing")}");
+            menu.ShowSettingsScreen();
+            yield return new WaitForSeconds(0.6f);
+            yield return Capture("lobby_settings");
+            menu.ShowProfileScreen();
+            yield return new WaitForSeconds(0.6f);
+            yield return Capture("lobby_profile");
+            menu.ShowHome();
+            yield return new WaitForSeconds(0.6f);
+
+            // Reduced motion: the camera holds still (drift measured over 3 s with it off and on).
+            var settings = AppServices.UserSettings.Data;
+            bool savedReduce = settings.reduceMotion;
+            foreach (bool reduce in new[] { false, true })
+            {
+                settings.reduceMotion = reduce;
+                yield return null;
+                var start = cam.transform.position;
+                float drift = 0f;
+                for (float t = 0f; t < 3f; t += Time.unscaledDeltaTime)
+                {
+                    drift = Mathf.Max(drift, Vector3.Distance(start, cam.transform.position));
+                    yield return null;
+                }
+                Debug.Log($"[WarOfNyx][DevCapture] lobby: camera drift over 3 s with reduced motion {(reduce ? "ON" : "OFF")}: {drift * 100f:0.00} cm");
+            }
+            settings.reduceMotion = savedReduce;
+
+            // A display cutout (simulated safe area): the layout stays inside it.
+            if (_cutout > 0)
+            {
+                UI.Common.SafeAreaFitter.Simulated = new Rect(_cutout, 0f, Screen.width - _cutout - _cutout * 0.35f, Screen.height);
+                var overlay = new GameObject("Simulated cutout", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.Image));
+                var canvas = overlay.GetComponent<Canvas>();
+                canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                canvas.sortingOrder = 999;
+                var notch = new GameObject("Notch", typeof(RectTransform), typeof(UnityEngine.UI.Image)).GetComponent<UnityEngine.UI.Image>();
+                notch.transform.SetParent(overlay.transform, false);
+                notch.color = Color.black;
+                notch.rectTransform.anchorMin = new Vector2(0f, 0.38f);
+                notch.rectTransform.anchorMax = new Vector2(0f, 0.62f);
+                notch.rectTransform.pivot = new Vector2(0f, 0.5f);
+                notch.rectTransform.sizeDelta = new Vector2(_cutout * 0.8f, 0f);
+                overlay.GetComponent<UnityEngine.UI.Image>().color = new Color(0f, 0f, 0f, 0f);
+                yield return new WaitForSeconds(0.5f);
+                yield return Capture("lobby_cutout");
+                Destroy(overlay);
+                UI.Common.SafeAreaFitter.Simulated = null;
+                yield return null;
+            }
+
+            // Frame time after an idle soak (the last 10 s of it), at the tier's frame cap.
+            if (_lobbySoak > 0f)
+            {
+                float soakEnd = Time.realtimeSinceStartup + _lobbySoak;
+                var frames = new System.Collections.Generic.List<float>();
+                while (Time.realtimeSinceStartup < soakEnd)
+                {
+                    if (soakEnd - Time.realtimeSinceStartup < 10f)
+                        frames.Add(Time.unscaledDeltaTime * 1000f);
+                    yield return null;
+                }
+                frames.Sort();
+                float mean = 0f;
+                foreach (float f in frames)
+                    mean += f;
+                mean /= Mathf.Max(1, frames.Count);
+                Debug.Log($"[WarOfNyx][DevCapture] lobby: frame time after a {_lobbySoak:0} s idle (last 10 s): mean {mean:0.0} ms, " +
+                          $"95th {frames[Mathf.Min(frames.Count - 1, (int)(frames.Count * 0.95f))]:0.0} ms, max {frames[frames.Count - 1]:0.0} ms " +
+                          $"(target {Application.targetFrameRate} FPS); {MemoryLine()}");
+                yield return Capture("lobby_after_soak");
+            }
+
+            // Lobby -> match -> lobby round trips through PLAY (the training arena, offline), memory after each return.
+            yield return Resources.UnloadUnusedAssets();
+            System.GC.Collect();
+            Debug.Log($"[WarOfNyx][DevCapture] lobby: before round trips: {MemoryLine()}");
+            settings.lobbyMode = 0;
+            settings.offlineMap = 1;
+            for (int trip = 1; trip <= _lobbyTrips; trip++)
+            {
+                menu = FindObjectsByTypeSafe<UI.MainMenu.MainMenuController>()[0];
+                menu.PressPlay();
+                menu.PressPlay(); // a double tap must not start a second match
+                float loadStart = Time.realtimeSinceStartup;
+                while (FindObjectsByTypeSafe<Offline.OfflineMatch>().Length == 0 && Time.realtimeSinceStartup - loadStart < 60f)
+                    yield return null;
+                var matches = FindObjectsByTypeSafe<Offline.OfflineMatch>();
+                Debug.Log($"[WarOfNyx][DevCapture] lobby: trip {trip}: match scene up after {Time.realtimeSinceStartup - loadStart:0.00} s ({matches.Length} match)");
+                yield return new WaitForSeconds(6f);
+                if (trip == 1)
+                    yield return Capture("lobby_trip_match");
+                AppServices.Flow.AbortToMainMenu();
+                float back = Time.realtimeSinceStartup;
+                yield return SceneManager.LoadSceneAsync(AppServices.Config.mainMenuScene, LoadSceneMode.Single);
+                stage = UI.Lobby.BoathouseStage.Current;
+                while (stage == null || !stage.Dressed)
+                {
+                    yield return null;
+                    stage = UI.Lobby.BoathouseStage.Current;
+                }
+                float returned = Time.realtimeSinceStartup - back;
+                yield return Resources.UnloadUnusedAssets();
+                System.GC.Collect();
+                yield return new WaitForSeconds(0.5f);
+                Debug.Log($"[WarOfNyx][DevCapture] lobby: trip {trip}: back in the lobby (dressed) after {returned:0.00} s; {MemoryLine()}");
+            }
+            yield return Capture("lobby_after_trips");
+        }
+
+        private static string MemoryLine()
+        {
+            const float mb = 1f / (1024f * 1024f);
+            return $"memory allocated {UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong() * mb:0.0} MB, " +
+                   $"reserved {UnityEngine.Profiling.Profiler.GetTotalReservedMemoryLong() * mb:0.0} MB, " +
+                   $"managed {System.GC.GetTotalMemory(false) * mb:0.0} MB, textures {Texture.currentTextureMemory * mb:0.0} MB";
         }
 
         /// <summary>Every roster character close up: front, three-quarter, back, face, and running (cloth in motion).</summary>

@@ -100,6 +100,11 @@ namespace WarOfNyx.EditorTools
             Step(report, "NYX ISLAND map (Phase 10, takes a minute: NavMesh bake)", () => NyxIslandBuilder.Build(overwrite: false));
             Step(report, "Anime visual style: toon materials, post-processing, sky (Phase 10)", VisualStyleBuilder.Apply);
             Step(report, "Skinned characters: KAI mesh, face, avatar, clips, controller (section 40)", () => Characters.CharacterAssetBuilder.BuildKai());
+            Step(report, "Tideglass Boathouse lobby: room, dressing, baked light, materials", () =>
+            {
+                if (!Lobby.BoathouseBuilder.IsCurrent())
+                    Debug.Log("[WarOfNyx] " + Lobby.BoathouseBuilder.Build());
+            });
             Step(report, "Supplied character models (ArtSource/Characters): import, rig, detail levels, URP materials, clips", () => Characters.Import.ImportedCharacterBuilder.BuildAll());
             Step(report, "App icon and splash logo (Phase 14, placeholder art)", ReleaseTools.GenerateBranding);
             Step(report, "Register WarOfNyx.Networking with the Fusion weaver", () => FusionIntegration.RegisterAssemblyWithWeaver(quiet: true));
@@ -330,6 +335,10 @@ namespace WarOfNyx.EditorTools
         private static void ConfigureShadows(UniversalRenderPipelineAsset asset, int resolution, bool soft)
         {
             var so = new SerializedObject(asset);
+            // Box-projected reflection probes (the lobby's wet floor and chrome reflect the room in the right place).
+            var boxProjection = so.FindProperty("m_ReflectionProbeBoxProjection");
+            if (boxProjection != null)
+                boxProjection.boolValue = true;
             var mainShadows = so.FindProperty("m_MainLightShadowsSupported");
             if (mainShadows != null)
                 mainShadows.boolValue = true;

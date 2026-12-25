@@ -39,6 +39,20 @@ namespace WarOfNyx.EditorTools
             }
         }
 
+        /// <summary>Rebuilds the Tideglass Boathouse lobby room and re-bakes its light (batch / CI). Exit code 1 on failure.</summary>
+        public static void BuildBoathouse()
+        {
+            try
+            {
+                Debug.Log("[WarOfNyx][Batch] " + Lobby.BoathouseBuilder.Build());
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                EditorApplication.Exit(1);
+            }
+        }
+
         /// <summary>Rebuilds NYX ISLAND (overwrite) and re-applies the visual style. Batch / CI friendly.</summary>
         [MenuItem("War of Nyx/Setup/Rebuild NYX ISLAND (overwrite)", priority = 22)]
         public static void RebuildIsland()

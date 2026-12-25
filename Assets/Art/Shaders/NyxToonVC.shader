@@ -67,9 +67,11 @@ Shader "WarOfNyx/NyxToonVC"
             #pragma fragment frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
             #pragma multi_compile_fog
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "NyxLights.hlsl"
 
             TEXTURE2D(_BaseMap);
             SAMPLER(sampler_BaseMap);
@@ -242,6 +244,9 @@ Shader "WarOfNyx/NyxToonVC"
                 float occlusion = lerp(1.0, ao, 0.85);
                 half3 color = lerp(albedo.rgb * shadeTint, albedo.rgb * light.color, lit) * diffuseScale * occlusion;
                 color += albedo.rgb * SampleSH(normal) * 0.3 * occlusion;
+                // Lamps and other point / spot lights (soft band, no specular).
+                color += NyxAdditionalLightsToon(input.positionWS, input.positionCS, normal, albedo.rgb, shadeTint, softness * 4.0)
+                         * diffuseScale * occlusion;
 
                 // Specular per material.
                 float3 reflected = reflect(-viewDirection, normal);

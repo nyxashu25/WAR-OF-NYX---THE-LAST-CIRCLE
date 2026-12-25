@@ -10,6 +10,11 @@ namespace WarOfNyx.UI.Common
     [RequireComponent(typeof(RectTransform))]
     public sealed class SafeAreaFitter : MonoBehaviour
     {
+        /// <summary>Developer captures only: pretend the screen has this safe area (a display cutout) instead of the real one.</summary>
+        public static Rect? Simulated;
+
+        private static Rect Area => Simulated ?? Screen.safeArea;
+
         private RectTransform _rect;
         private Rect _appliedArea;
         private Vector2Int _appliedScreen;
@@ -22,13 +27,13 @@ namespace WarOfNyx.UI.Common
 
         private void Update()
         {
-            if (Screen.safeArea != _appliedArea || Screen.width != _appliedScreen.x || Screen.height != _appliedScreen.y)
+            if (Area != _appliedArea || Screen.width != _appliedScreen.x || Screen.height != _appliedScreen.y)
                 Apply();
         }
 
         private void Apply()
         {
-            var area = Screen.safeArea;
+            var area = Area;
             _appliedArea = area;
             _appliedScreen = new Vector2Int(Screen.width, Screen.height);
 

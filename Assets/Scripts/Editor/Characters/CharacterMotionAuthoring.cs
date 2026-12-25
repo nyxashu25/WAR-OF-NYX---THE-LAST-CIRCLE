@@ -254,6 +254,7 @@ namespace WarOfNyx.EditorTools.Characters
             }
             Add("Idle", 8f, true, (r, t) => Idle(r, t, style));
             Add("IdleVariant", 4f, false, (r, t) => IdleVariant(r, t, style));
+            Add("Showcase", 3.6f, false, (r, t) => Showcase(r, t, style));
             foreach (var (name, x, z, gait) in new[]
                      {
                          ("WalkF", 0f, 1f, 0), ("WalkB", 0f, -1f, 0), ("WalkL", -1f, 0f, 0), ("WalkR", 1f, 0f, 0),
@@ -356,6 +357,39 @@ namespace WarOfNyx.EditorTools.Characters
             var wrist = shoulder + new Vector3(s.ArmOut + 0.03f * flex, -0.5f + 0.14f * flex, 0.06f + 0.12f * flex);
             r.Arm("Right", wrist, new Vector3(0.4f, 0f, -1f), Quaternion.Euler(-40f * flex, 0f, -90f));
             r.Fingers("Right", Mathf.Lerp(s.FingerCurl, 85f, flex), Mathf.Lerp(s.FingerCurl, 60f, flex));
+        }
+
+        /// <summary>
+        /// The lobby's showcase idle (3.6 s, once): weight onto the right leg, the left forearm comes up in front of the
+        /// chest, the eyes drop to the wrist, the right hand pinches and turns the wrist seal, then everything settles
+        /// back to the idle stance (so it blends out cleanly).
+        /// </summary>
+        private static void Showcase(PoseRig r, float t, MotionStyle s)
+        {
+            float weight = Smooth(Mathf.InverseLerp(0f, 0.9f, t)) * (1f - Smooth(Mathf.InverseLerp(2.7f, 3.5f, t)));
+            float raise = Smooth(Mathf.InverseLerp(0.5f, 1.3f, t)) * (1f - Smooth(Mathf.InverseLerp(2.4f, 3.2f, t)));
+            float reach = Smooth(Mathf.InverseLerp(1.1f, 1.7f, t)) * (1f - Smooth(Mathf.InverseLerp(2.2f, 2.8f, t)));
+            float turn = t > 1.7f && t < 2.3f ? Mathf.Sin((t - 1.7f) / 0.6f * Mathf.PI * 2f) * 18f * reach : 0f;
+            Torso(r, s, new Vector3(0.045f * weight, -0.018f - 0.008f * weight, 0f), 4f * raise, -6f * raise, 0f,
+                headPitch: 24f * raise, headYaw: -14f * raise, sideLean: 2f * weight, hipRoll: -4f * weight);
+            r.Leg("Left", s.IdleFootL + Vector3.up * Ankle, yaw: -8f);
+            r.Leg("Right", s.IdleFootR + Vector3.up * Ankle, yaw: 10f);
+
+            // Left: from hanging to a forearm across the chest, back of the wrist up and toward the eyes.
+            var leftShoulder = r.Shoulder("Left");
+            var hangL = leftShoulder + new Vector3(-s.ArmOut, -0.5f + 0.02f * 0.6f, s.WalkElbow + 0.02f);
+            var checkL = new Vector3(-0.06f, leftShoulder.y - 0.27f, 0.3f);
+            r.Arm("Left", Vector3.Lerp(hangL, checkL, raise), Vector3.Lerp(new Vector3(-0.35f, 0f, -1f), new Vector3(-0.8f, -0.45f, -0.3f), raise).normalized,
+                Quaternion.Slerp(Quaternion.Euler(-0.8f, 0f, 90f), Quaternion.Euler(-28f, 180f, 0f), raise));
+            r.Fingers("Left", Mathf.Lerp(s.FingerCurl, 22f, raise), Mathf.Lerp(s.FingerCurl * 0.6f, 20f, raise));
+
+            // Right: over to the left wrist, pinch the seal and turn it.
+            var rightShoulder = r.Shoulder("Right");
+            var hangR = rightShoulder + new Vector3(s.ArmOut, -0.5f + 0.03f * 0.6f, s.WalkElbow + 0.03f);
+            var sealR = new Vector3(0.03f, leftShoulder.y - 0.22f, 0.33f);
+            r.Arm("Right", Vector3.Lerp(hangR, sealR, reach), Vector3.Lerp(new Vector3(0.35f, 0f, -1f), new Vector3(0.75f, -0.5f, -0.35f), reach).normalized,
+                Quaternion.Slerp(Quaternion.Euler(-1.2f, 0f, -90f), Quaternion.Euler(10f + turn, 180f, -20f), reach));
+            r.Fingers("Right", Mathf.Lerp(s.FingerCurl + 4f, 52f, reach), Mathf.Lerp(s.FingerCurl * 0.6f, 45f, reach));
         }
 
         // ------------------------------------------------------------------ locomotion

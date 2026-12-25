@@ -52,6 +52,14 @@ namespace WarOfNyx.Networking
         public float SlideCooldownRemaining;
         public float CoyoteTimeRemaining;
         public float JumpBufferRemaining;
+        // Dodge-roll and landing recovery: restored every tick, so they must travel with the rest of the state
+        // (without them an online roll restarts or freezes each tick).
+        public float RollElapsed;
+        public Vector2 RollDirection;
+        public float RollRecoveryRemaining;
+        public float RollCooldownRemaining;
+        public NetworkBool RollBlocked;
+        public float LandingRecoveryRemaining;
 
         public MovementState ToState() => new MovementState
         {
@@ -68,6 +76,13 @@ namespace WarOfNyx.Networking
             SlideCooldownRemaining = SlideCooldownRemaining,
             CoyoteTimeRemaining = CoyoteTimeRemaining,
             JumpBufferRemaining = JumpBufferRemaining,
+            RollElapsed = RollElapsed,
+            RollDirX = RollDirection.x,
+            RollDirZ = RollDirection.y,
+            RollRecoveryRemaining = RollRecoveryRemaining,
+            RollCooldownRemaining = RollCooldownRemaining,
+            RollBlocked = RollBlocked,
+            LandingRecoveryRemaining = LandingRecoveryRemaining,
         };
 
         public static NetworkMovementState From(in MovementState s, bool grounded, Vector3 position) => new NetworkMovementState
@@ -84,6 +99,12 @@ namespace WarOfNyx.Networking
             SlideCooldownRemaining = s.SlideCooldownRemaining,
             CoyoteTimeRemaining = s.CoyoteTimeRemaining,
             JumpBufferRemaining = s.JumpBufferRemaining,
+            RollElapsed = s.RollElapsed,
+            RollDirection = new Vector2(s.RollDirX, s.RollDirZ),
+            RollRecoveryRemaining = s.RollRecoveryRemaining,
+            RollCooldownRemaining = s.RollCooldownRemaining,
+            RollBlocked = s.RollBlocked,
+            LandingRecoveryRemaining = s.LandingRecoveryRemaining,
         };
     }
 }

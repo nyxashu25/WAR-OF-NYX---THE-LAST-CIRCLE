@@ -12,6 +12,7 @@ using WarOfNyx.Core.Offline;
 using WarOfNyx.Platform;
 using WarOfNyx.Settings;
 using WarOfNyx.UI.Common;
+using WarOfNyx.UI.Lobby;
 
 namespace WarOfNyx.UI.MainMenu
 {
@@ -21,11 +22,16 @@ namespace WarOfNyx.UI.MainMenu
     /// Purely client-side presentation. Features that do not exist yet are shown disabled
     /// or answer with an explicit "arrives in Phase N" notice — nothing pretends to work.
     ///
-    /// Screens: Home, Offline setup (Ghost Protocol), Settings.
+    /// Screens: Home (the Tideglass Boathouse lobby when its generated room exists, otherwise the flat menu),
+    /// Offline setup (Ghost Protocol), Settings, Online, Characters (the suit panel), Profile.
     /// </summary>
     public sealed class MainMenuController : MonoBehaviour
     {
-        private enum MenuScreen { Home, OfflineSetup, Settings, Online, Characters }
+        private enum MenuScreen { Home, OfflineSetup, Settings, Online, Characters, Profile }
+
+        /// <summary>Lobby play modes (UserSettingsData.lobbyMode).</summary>
+        private const int ModeOffline = 0, ModeOnline = 1, ModePractice = 2, ModeCount = 3;
+        private static readonly string[] ModeNames = { "OFFLINE BATTLE ROYALE", "ONLINE BATTLE ROYALE", "PRACTICE ARENA" };
 
         private static readonly string[] DifficultyBlurbs =
         {
@@ -45,6 +51,12 @@ namespace WarOfNyx.UI.MainMenu
         private float _noticeHideAt;
         private MenuButton _onlineButton;
         private MenuBackgroundAnimator _background;
+
+        // The boathouse lobby (null when the generated room is missing: the flat menu is used instead).
+        private BoathouseStage _stage;
+        private LobbyHome _lobby;
+        private Image _panelBackdrop, _suitBackdrop;
+        private bool _launching;
 
         // Offline setup state
         private OfflineMatchSettings _offline;
@@ -152,6 +164,8 @@ namespace WarOfNyx.UI.MainMenu
             int seconds = Mathf.FloorToInt(_queue.Elapsed(now));
             _queueStatus.text = $"SEARCHING FOR A MATCH  {seconds / 60}:{seconds % 60:00}   (attempt {_queue.Attempts})" +
                                 (string.IsNullOrEmpty(_queue.LastFailure) ? string.Empty : "\n" + _queue.LastFailure);
+            if (_lobby != null)
+                _lobby.SetQueue(true, $"SEARCHING  {seconds / 60}:{seconds % 60:00}" + (string.IsNullOrEmpty(_queue.LastFailure) ? string.Empty : "\n" + _queue.LastFailure));
 
             // Spec 38.2: offer offline play, but never switch on the player's behalf.
             bool offer = _queue.ShouldOfferOffline(now);
@@ -192,6 +206,8 @@ namespace WarOfNyx.UI.MainMenu
         private void CancelQuickMatch()
         {
             _queue?.Cancel();
+            if (_lobby != null)
+                _lobby.SetQueue(false, string.Empty);
             if (_queueRow != null)
                 _queueRow.SetActive(false);
             if (_queueStatus != null)
@@ -212,28 +228,50 @@ namespace WarOfNyx.UI.MainMenu
             var canvas = UiFactory.CreateCanvas("MainMenuCanvas");
             canvas.transform.SetParent(transform, false);
 
+            // The 3-D boathouse first: the lobby is interactive as soon as the room and the operator are on screen.
+            _stage = BoathouseStage.TryCreate(Camera.main);
+
             var bg = UiFactory.CreatePanel("Background", canvas.transform, NyxPalette.HudBackground);
             UiFactory.Stretch(bg.rectTransform);
 
             _background = gameObject.AddComponent<MenuBackgroundAnimator>();
             _background.ReduceFlashing = AppServices.UserSettings.Data.reduceFlashing;
             _background.Build(bg.rectTransform);
+            if (_stage != null)
+            {
+                bg.gameObject.SetActive(false);
+                _background.enabled = false;
+            }
+
+            // Panels open over the live boathouse: a dim backdrop, or only the right side for the suit panel so the
+            // operator stays in view while gear is browsed.
+            _panelBackdrop = UiFactory.CreatePanel("PanelBackdrop", canvas.transform, new Color(0.015f, 0.03f, 0.035f, 0.82f), raycastTarget: true);
+            UiFactory.Stretch(_panelBackdrop.rectTransform);
+            _panelBackdrop.gameObject.SetActive(false);
+            _suitBackdrop = UiFactory.CreatePanel("SuitBackdrop", canvas.transform, new Color(0.015f, 0.03f, 0.035f, 0.84f), raycastTarget: true);
+            UiFactory.Anchor(_suitBackdrop.rectTransform, new Vector2(0.42f, 0f), Vector2.one);
+            _suitBackdrop.gameObject.SetActive(false);
 
             var safe = UiFactory.CreateRect("SafeArea", canvas.transform);
             UiFactory.Stretch(safe);
             safe.gameObject.AddComponent<SafeAreaFitter>();
 
-            _screens[MenuScreen.Home] = BuildHome(safe);
+            _screens[MenuScreen.Home] = _stage != null ? BuildLobbyHome(safe) : BuildHome(safe);
             _screens[MenuScreen.OfflineSetup] = BuildOfflineSetup(safe);
             _screens[MenuScreen.Settings] = BuildSettings(safe);
             _screens[MenuScreen.Online] = BuildOnline(safe);
             _screens[MenuScreen.Characters] = BuildCharacters(safe);
+            _screens[MenuScreen.Profile] = BuildProfile(safe);
 
             _noticeText = UiFactory.CreateText(safe, string.Empty, 30, NyxPalette.VictoryGold, TextAnchor.MiddleCenter, FontStyle.Bold);
             var noticeRect = _noticeText.rectTransform;
-            noticeRect.anchorMin = new Vector2(0.05f, 0.01f);
-            noticeRect.anchorMax = new Vector2(0.95f, 0.09f);
+            // Over the boathouse the bottom strip belongs to PLAY: notices sit high in the middle instead.
+            noticeRect.anchorMin = _stage != null ? new Vector2(0.3f, 0.8f) : new Vector2(0.05f, 0.01f);
+            noticeRect.anchorMax = _stage != null ? new Vector2(0.7f, 0.9f) : new Vector2(0.95f, 0.09f);
             noticeRect.offsetMin = noticeRect.offsetMax = Vector2.zero;
+            var noticeShadow = _noticeText.gameObject.AddComponent<Outline>();
+            noticeShadow.effectColor = new Color(0f, 0f, 0f, 0.8f);
+            noticeShadow.effectDistance = new Vector2(2f, -2f);
             _noticeText.enabled = false;
         }
 
@@ -280,6 +318,220 @@ namespace WarOfNyx.UI.MainMenu
             UiFactory.CreateButton(row2, "EXIT", Quit, 80f, 28);
 
             return root.gameObject;
+        }
+
+        // ------------------------------------------------------------------ Tideglass Boathouse lobby (home)
+
+        private GameObject BuildLobbyHome(RectTransform parent)
+        {
+            var actions = new LobbyHome.Actions
+            {
+                Play = OnLobbyPlay,
+                Cancel = CancelQuickMatch,
+                Suit = () => Show(MenuScreen.Characters),
+                Armory = () => Notify("ARMORY: the level-gated arsenal and the gun builder come next. Not available yet.", 6f),
+                Achievements = () => Notify("BADGES: achievements arrive with the match results screen. Not available yet.", 6f),
+                Profile = () => Show(MenuScreen.Profile),
+                Settings = () => Show(MenuScreen.Settings),
+                ToggleAudio = ToggleMute,
+                ModeOptions = OnModeOptions,
+                CycleMode = CycleMode,
+                CycleMap = CycleMap,
+            };
+            _lobby = LobbyHome.Build(parent, _stage, actions);
+            _lobby.SetTileReady(0, true);
+            _lobby.SetTileReady(1, false);
+            _lobby.SetTileReady(2, false);
+            _stage.OperatorTapped += () =>
+            {
+                if (_current == MenuScreen.Home)
+                    Show(MenuScreen.Characters);
+            };
+            RefreshLobby();
+            return _lobby.gameObject;
+        }
+
+        private int LobbyMode
+        {
+            get
+            {
+                int mode = AppServices.UserSettings.Data.lobbyMode;
+                return mode >= 0 && mode < ModeCount ? mode : ModeOffline;
+            }
+        }
+
+        private void RefreshLobby()
+        {
+            if (_lobby == null)
+                return;
+            var data = AppServices.UserSettings.Data;
+            var profile = PlayerProfileStore.Load();
+            _lobby.SetProfile(data.playerName, profile.Level, !string.IsNullOrEmpty(profile.equippedBadge));
+            _lobby.SetAudio(data.masterVolume <= 0.001f);
+            bool online = AppServices.Connectivity != null && AppServices.Connectivity.Status == ConnectivityStatus.Online;
+            switch (LobbyMode)
+            {
+                case ModeOnline:
+                    _lobby.SetMode(ModeNames[ModeOnline], "SERVER MAP ROTATION",
+                        !OnlineServices.IsAvailable ? "ONLINE MODULE NOT INSTALLED (Photon Fusion SDK)"
+                        : online ? "QUICK MATCH  ·  PUBLIC DEDICATED SERVERS" : "NEEDS AN INTERNET CONNECTION");
+                    _lobby.SetPlayAvailable(OnlineServices.IsAvailable && online, OnlineServices.IsAvailable && online ? "PLAY" : "UNAVAILABLE");
+                    break;
+                case ModePractice:
+                    _lobby.SetMode(ModeNames[ModePractice], "PRACTICE ARENA", "SOLO  ·  MOVEMENT AND TARGETS  ·  NO RESULTS RECORDED");
+                    _lobby.SetPlayAvailable(Application.CanStreamedLevelBeLoaded(AppServices.Config.practiceArenaScene), "PLAY");
+                    break;
+                default:
+                    _offline = AppServices.UserSettings.GetOfflineSettings(AppServices.Config.DefaultOfflineSettings).ClampToCapacity(_maxBots);
+                    _lobby.SetMode(ModeNames[ModeOffline], data.offlineMap == 1 ? "TRAINING ARENA  ·  120 m" : "NYX ISLAND  ·  1.2 km",
+                        $"{_offline.BotCount} BOTS  ·  {_offline.Difficulty.DisplayName().ToUpperInvariant()}  ·  PRACTICE, NOT RANKED   >");
+                    string scene = data.offlineMap == 1 ? AppServices.Config.ghostProtocolScene : AppServices.Config.nyxIslandScene;
+                    _lobby.SetPlayAvailable(Application.CanStreamedLevelBeLoaded(scene), "PLAY");
+                    break;
+            }
+        }
+
+        private void CycleMode(int step)
+        {
+            if (_queue != null && _queue.IsActive)
+                return; // the mode is locked while searching
+            var data = AppServices.UserSettings.Data;
+            data.lobbyMode = ((LobbyMode + step) % ModeCount + ModeCount) % ModeCount;
+            AppServices.UserSettings.Save();
+            RefreshLobby();
+        }
+
+        private void CycleMap(int step)
+        {
+            if (_queue != null && _queue.IsActive)
+                return;
+            switch (LobbyMode)
+            {
+                case ModeOffline:
+                    var data = AppServices.UserSettings.Data;
+                    data.offlineMap = data.offlineMap == 1 ? 0 : 1;
+                    AppServices.UserSettings.Save();
+                    RefreshLobby();
+                    break;
+                case ModeOnline:
+                    Notify("Online matches use the servers' map rotation.");
+                    break;
+                default:
+                    Notify("The practice arena has one map.");
+                    break;
+            }
+        }
+
+        private void OnModeOptions()
+        {
+            if (LobbyMode == ModeOffline)
+                Show(MenuScreen.OfflineSetup);
+            else if (LobbyMode == ModeOnline)
+                OnOnlinePressed();
+        }
+
+        /// <summary>PLAY: starts the selected mode once (a second tap or a tap during the load does nothing).</summary>
+        private void OnLobbyPlay()
+        {
+            if (_launching || (_queue != null && _queue.IsActive))
+                return;
+            switch (LobbyMode)
+            {
+                case ModeOnline:
+                    if (!OnlineServices.IsAvailable)
+                    {
+                        Notify(OnlineServices.UnavailableMessage, 7f);
+                        return;
+                    }
+                    OnQuickMatchPressed();
+                    if (_queue != null && _queue.IsActive)
+                        _lobby.SetQueue(true, "SEARCHING  0:00");
+                    break;
+                case ModePractice:
+                    OnPracticePressed();
+                    break;
+                default:
+                    OnStartOffline();
+                    break;
+            }
+        }
+
+        /// <summary>Audio button: mutes everything, or restores the volume it had before.</summary>
+        private void ToggleMute()
+        {
+            var data = AppServices.UserSettings.Data;
+            if (data.masterVolume > 0.001f)
+            {
+                PlayerPrefs.SetFloat("won.audio.unmute", data.masterVolume);
+                data.masterVolume = 0f;
+            }
+            else
+            {
+                data.masterVolume = Mathf.Clamp(PlayerPrefs.GetFloat("won.audio.unmute", 1f), 0.1f, 1f);
+            }
+            AudioListener.volume = data.masterVolume;
+            AppServices.UserSettings.Save();
+            RefreshLobby();
+            RefreshSettings();
+        }
+
+        // ------------------------------------------------------------------ PROFILE screen
+
+        private InputField _callsignInput;
+        private Text _profileLevel, _profileBadge, _profileOffline, _profileOnline;
+
+        private GameObject BuildProfile(RectTransform parent)
+        {
+            var root = UiFactory.CreateRect("ProfileScreen", parent);
+            UiFactory.Anchor(root, new Vector2(0.08f, 0.08f), new Vector2(0.92f, 0.95f));
+            UiFactory.AddVerticalLayout(root.gameObject, 12f, null, TextAnchor.UpperCenter);
+            UiFactory.CreateText(root, "PROFILE", 64, NyxPalette.TextPrimary, TextAnchor.MiddleLeft, FontStyle.Bold, 80f);
+            UiFactory.CreateText(root, "CALLSIGN", 26, NyxPalette.TextMuted, TextAnchor.MiddleLeft, FontStyle.Bold, 36f);
+            var row = UiFactory.CreateRow("CallsignRow", root, 84f, 14f);
+            _callsignInput = UiFactory.CreateInputField(row, "YOUR CALLSIGN", PlayerNames.MaxLength);
+            UiFactory.AddLayoutElement(_callsignInput.gameObject, 84f, 3f);
+            var save = UiFactory.CreateButton(row, "SAVE", SaveCallsign, 84f, 30);
+            UiFactory.AddLayoutElement(save.Button.gameObject, 84f, 1f);
+            _profileLevel = UiFactory.CreateText(root, string.Empty, 34, NyxPalette.VictoryGold, TextAnchor.MiddleLeft, FontStyle.Bold, 50f);
+            _profileBadge = UiFactory.CreateText(root, string.Empty, 24, NyxPalette.TextPrimary, TextAnchor.MiddleLeft, FontStyle.Normal, 40f);
+            UiFactory.CreateText(root, "OFFLINE PRACTICE RECORD (this device, not ranked)", 24, NyxPalette.TextMuted, TextAnchor.MiddleLeft, FontStyle.Bold, 36f);
+            _profileOffline = UiFactory.CreateText(root, string.Empty, 24, NyxPalette.TextPrimary, TextAnchor.MiddleLeft, FontStyle.Normal, 40f);
+            UiFactory.CreateText(root, "ONLINE RECORD (server-reported results)", 24, NyxPalette.TextMuted, TextAnchor.MiddleLeft, FontStyle.Bold, 36f);
+            _profileOnline = UiFactory.CreateText(root, string.Empty, 24, NyxPalette.TextPrimary, TextAnchor.MiddleLeft, FontStyle.Normal, 40f);
+            UiFactory.CreateText(root, "XP and badges come from match results; the results screen that grants them is being built next.",
+                22, NyxPalette.TextMuted, TextAnchor.UpperLeft, FontStyle.Italic, 40f);
+            var actions = UiFactory.CreateRow("Actions", root, 90f, 20f);
+            UiFactory.CreateButton(actions, "BACK", () => Show(MenuScreen.Home), 90f, 32);
+            return root.gameObject;
+        }
+
+        private void RefreshProfile()
+        {
+            if (_profileLevel == null)
+                return;
+            var profile = PlayerProfileStore.Load();
+            var level = profile.Level;
+            _callsignInput.text = AppServices.UserSettings.Data.playerName ?? string.Empty;
+            _profileLevel.text = level.Needed > 0
+                ? $"LEVEL {level.Level}  ·  {level.Into:N0} / {level.Needed:N0} XP TO LEVEL {level.Level + 1}"
+                : $"LEVEL {level.Level}  ·  MAX LEVEL";
+            _profileBadge.text = string.IsNullOrEmpty(profile.equippedBadge) ? "BADGE: none equipped yet." : "BADGE: " + profile.equippedBadge;
+            _profileOffline.text = MatchHistoryStore.Summary("offline");
+            _profileOnline.text = MatchHistoryStore.Summary("online");
+        }
+
+        private void SaveCallsign()
+        {
+            // Same rule the server applies; an unusable name is stored empty (the server assigns NYX-<id>).
+            string clean = PlayerNames.Sanitize(_callsignInput.text, 0);
+            bool unusable = clean == PlayerNames.Fallback(0);
+            AppServices.UserSettings.Data.playerName = unusable ? string.Empty : clean;
+            AppServices.UserSettings.Save();
+            _callsignInput.text = AppServices.UserSettings.Data.playerName;
+            if (_nameInput != null)
+                _nameInput.text = AppServices.UserSettings.Data.playerName;
+            Notify(unusable ? "That callsign can't be used; servers will assign one." : "Callsign saved.");
+            RefreshLobby();
         }
 
         private GameObject BuildOfflineSetup(RectTransform parent)
@@ -478,6 +730,17 @@ namespace WarOfNyx.UI.MainMenu
             _current = screen;
             foreach (var pair in _screens)
                 pair.Value.SetActive(pair.Key == screen);
+            if (_panelBackdrop != null)
+                _panelBackdrop.gameObject.SetActive(_stage != null && screen != MenuScreen.Home && screen != MenuScreen.Characters);
+            if (_suitBackdrop != null)
+                _suitBackdrop.gameObject.SetActive(_stage != null && screen == MenuScreen.Characters);
+            // The operator wears what is selected, except while the suit panel browses the roster.
+            if (_stage != null && screen != MenuScreen.Characters)
+                _stage.ShowOperator(AppServices.UserSettings.Data.characterId);
+            if (screen == MenuScreen.Home)
+                RefreshLobby();
+            if (screen == MenuScreen.Profile)
+                RefreshProfile();
 
             if (screen == MenuScreen.OfflineSetup)
                 RefreshOffline();
@@ -511,11 +774,21 @@ namespace WarOfNyx.UI.MainMenu
 
             var previewArea = UiFactory.CreateRect("PreviewArea", root);
             UiFactory.Anchor(previewArea, new Vector2(0f, 0.1f), new Vector2(0.4f, 1f));
-            _preview = CharacterPreviewStage.Create(previewArea);
-            var previewRect = (RectTransform)_preview.transform;
-            UiFactory.Stretch(previewRect);
-            previewRect.gameObject.AddComponent<AspectRatioFitter>().aspectMode = AspectRatioFitter.AspectMode.FitInParent;
-            previewRect.GetComponent<AspectRatioFitter>().aspectRatio = 900f / 1200f;
+            if (_stage != null)
+            {
+                // The boathouse operator is the preview: drag the free space to turn them.
+                var drag = UiFactory.CreatePanel("OperatorDragArea", previewArea, new Color(0f, 0f, 0f, 0f), raycastTarget: true);
+                UiFactory.Stretch(drag.rectTransform);
+                drag.gameObject.AddComponent<OperatorDragArea>().Stage = _stage;
+            }
+            else
+            {
+                _preview = CharacterPreviewStage.Create(previewArea);
+                var previewRect = (RectTransform)_preview.transform;
+                UiFactory.Stretch(previewRect);
+                previewRect.gameObject.AddComponent<AspectRatioFitter>().aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+                previewRect.GetComponent<AspectRatioFitter>().aspectRatio = 900f / 1200f;
+            }
 
             var arrows = UiFactory.CreateRow("Arrows", (RectTransform)previewArea.parent, 70f, 14f);
             UiFactory.Anchor(arrows, new Vector2(0.02f, 0f), new Vector2(0.38f, 0.09f));
@@ -543,6 +816,13 @@ namespace WarOfNyx.UI.MainMenu
 
         /// <summary>Opens the CHARACTERS screen (also used by the developer screenshot run).</summary>
         public void ShowCharacters() => Show(MenuScreen.Characters);
+
+        // Developer screenshot run: the same entry points the buttons use.
+        public void ShowHome() => Show(MenuScreen.Home);
+        public void ShowSettingsScreen() => Show(MenuScreen.Settings);
+        public void ShowProfileScreen() => Show(MenuScreen.Profile);
+        public void PressPlay() => OnLobbyPlay();
+        public bool HasLobby => _lobby != null;
 
         /// <summary>Shows the previous / next roster character on the CHARACTERS screen.</summary>
         public void BrowseCharacter(int step)
@@ -578,7 +858,10 @@ namespace WarOfNyx.UI.MainMenu
             bool selected = AppServices.UserSettings.Data.characterId == look.Id;
             _selectCharacterButton.SetLabel(selected ? "SELECTED" : "SELECT");
             _selectCharacterButton.SetSelected(selected);
-            _preview?.Show(look);
+            if (_preview != null)
+                _preview.Show(look);
+            if (_stage != null)
+                _stage.ShowOperator(look.Id);
         }
 
         private void OnBack()
@@ -587,11 +870,31 @@ namespace WarOfNyx.UI.MainMenu
                 CancelQuickMatch();
             if (_current != MenuScreen.Home)
                 Show(MenuScreen.Home);
+            else if (_queue != null && _queue.IsActive)
+                CancelQuickMatch(); // back on the lobby cancels a search (it never starts one)
         }
 
         private void RefreshConnectivity()
         {
             var status = AppServices.Connectivity != null ? AppServices.Connectivity.Status : ConnectivityStatus.Unknown;
+            if (_lobby != null)
+            {
+                switch (status)
+                {
+                    case ConnectivityStatus.Online:
+                        _lobby.SetConnection("ONLINE", OnlineServices.IsAvailable ? "Servers reachable" : "Online module not installed", OnlineServices.IsAvailable ? LobbyArt.Tide : LobbyArt.Brass);
+                        break;
+                    case ConnectivityStatus.Offline:
+                        _lobby.SetConnection("NO CONNECTION", "Offline play only", LobbyArt.SurveyRed);
+                        break;
+                    default:
+                        _lobby.SetConnection("CHECKING", "Looking for the network", LobbyArt.Muted);
+                        break;
+                }
+                RefreshLobby();
+            }
+            if (_connectionText == null)
+                return;
             switch (status)
             {
                 case ConnectivityStatus.Online:
@@ -753,8 +1056,13 @@ namespace WarOfNyx.UI.MainMenu
                 return;
             }
 
+            if (_launching)
+                return;
             if (AppServices.Flow.TryStartSession(GameMode.PracticeArena))
+            {
+                _launching = true;
                 SceneManager.LoadScene(scene);
+            }
         }
 
         private void SelectBots(int count)
@@ -806,6 +1114,9 @@ namespace WarOfNyx.UI.MainMenu
             }
 
             // Spec 38: no internet, server or Photon session involved. The local match is the authority.
+            if (_launching)
+                return; // a second tap (or a tap during the load) never starts a second match
+            _launching = true;
             CancelQuickMatch();
             Gameplay.Offline.OfflineMatchRequest.Reset();
             Gameplay.Offline.OfflineMatchRequest.Bots = _offline.BotCount;

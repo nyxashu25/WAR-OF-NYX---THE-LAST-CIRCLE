@@ -56,6 +56,9 @@ namespace WarOfNyx.Settings
         /// <summary>Offline map: 0 = NYX ISLAND (default), 1 = training arena.</summary>
         public int offlineMap;
 
+        /// <summary>Lobby play mode: 0 = offline battle royale, 1 = online battle royale, 2 = practice arena.</summary>
+        public int lobbyMode;
+
         /// <summary>-1 = use GameConfig default.</summary>
         public int offlineBotCount = -1;
         public int offlineDifficulty = -1;

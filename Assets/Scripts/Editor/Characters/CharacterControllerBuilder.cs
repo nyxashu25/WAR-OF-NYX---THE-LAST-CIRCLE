@@ -36,6 +36,7 @@ namespace WarOfNyx.EditorTools.Characters
             controller.AddParameter(P.Melee, AnimatorControllerParameterType.Trigger);
             controller.AddParameter(P.MeleePattern, AnimatorControllerParameterType.Int);
             controller.AddParameter(P.IdleVariant, AnimatorControllerParameterType.Trigger);
+            controller.AddParameter(P.Showcase, AnimatorControllerParameterType.Trigger);
             controller.AddParameter(P.Roll, AnimatorControllerParameterType.Bool);
             controller.AddParameter(P.Land, AnimatorControllerParameterType.Trigger);
 
@@ -65,6 +66,7 @@ namespace WarOfNyx.EditorTools.Characters
             sm.defaultState = locomotion;
 
             var idleVariant = State(sm, "IdleVariant", clips["IdleVariant"]);
+            var showcase = State(sm, "Showcase", clips["Showcase"]);
             var sprint = State(sm, "Sprint", clips["Sprint"]);
             sprint.speedParameterActive = true;
             sprint.speedParameter = P.LocomotionRate;
@@ -84,6 +86,11 @@ namespace WarOfNyx.EditorTools.Characters
             Go(locomotion, idleVariant, 0.3f, (AnimatorConditionMode.If, P.IdleVariant, 0f), (AnimatorConditionMode.Less, P.Speed, 0.2f));
             Go(idleVariant, locomotion, 0.35f, (AnimatorConditionMode.Greater, P.Speed, 0.25f));
             Exit(idleVariant, locomotion, 0.95f, 0.4f);
+            // Lobby showcase (standing still only; any movement leaves it at once).
+            Go(locomotion, showcase, 0.35f, (AnimatorConditionMode.If, P.Showcase, 0f), (AnimatorConditionMode.Less, P.Speed, 0.2f));
+            Go(idleVariant, showcase, 0.35f, (AnimatorConditionMode.If, P.Showcase, 0f));
+            Go(showcase, locomotion, 0.3f, (AnimatorConditionMode.Greater, P.Speed, 0.25f));
+            Exit(showcase, locomotion, 0.94f, 0.35f);
             Go(locomotion, sprint, 0.2f, (AnimatorConditionMode.If, P.Sprint, 0f));
             Go(sprint, locomotion, 0.25f, (AnimatorConditionMode.IfNot, P.Sprint, 0f));
             Go(locomotion, crouch, 0.2f, (AnimatorConditionMode.If, P.Crouch, 0f));

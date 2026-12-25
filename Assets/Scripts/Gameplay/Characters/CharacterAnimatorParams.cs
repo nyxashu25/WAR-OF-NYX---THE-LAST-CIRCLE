@@ -23,6 +23,7 @@ namespace WarOfNyx.Gameplay.Characters
         public const string IdleVariant = "IdleVariant";
         public const string Roll = "Roll";               // dodge-roll in progress
         public const string Land = "Land";               // hard landing (trigger)
+        public const string Showcase = "Showcase";       // lobby: shift weight, check the wrist seal (trigger)
 
         /// <summary>Clip names every character provides (the base controller's slots; per-character overrides).</summary>
         public static readonly string[] Clips =
@@ -30,7 +31,7 @@ namespace WarOfNyx.Gameplay.Characters
             "Idle", "IdleVariant", "WalkF", "WalkB", "WalkL", "WalkR", "RunF", "RunB", "RunL", "RunR", "Sprint",
             "CrouchIdle", "CrouchWalk", "Air", "Slide", "Seated", "Hit", "Death", "Victory",
             "Melee_HorizontalSlash", "Melee_BackhandSlash", "Melee_OverheadStrike", "Melee_Thrust", "Melee_RisingSlash", "Melee_SpinSlash", "Melee_QuickStab",
-            "Roll", "Land",
+            "Roll", "Land", "Showcase",
         };
 
         /// <summary>Where the blade connects within each melee clip (fraction of the clip), for timing.</summary>

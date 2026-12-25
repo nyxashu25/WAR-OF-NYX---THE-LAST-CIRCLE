@@ -71,9 +71,11 @@ Shader "WarOfNyx/NyxCharacterToon"
             #pragma shader_feature_local _ALPHATEST_ON
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
             #pragma multi_compile_fog
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "NyxLights.hlsl"
 
             TEXTURE2D(_ShadeMap);
             SAMPLER(sampler_ShadeMap);
@@ -125,6 +127,7 @@ Shader "WarOfNyx/NyxCharacterToon"
                 half3 shade = SAMPLE_TEXTURE2D(_ShadeMap, sampler_ShadeMap, input.uv).rgb * _ShadeColor.rgb;
                 half3 color = lerp(shade, albedo.rgb * light.color, lit);
                 color += albedo.rgb * SampleSH(normal) * 0.3;
+                color += NyxAdditionalLightsToon(input.positionWS, input.positionCS, normal, albedo.rgb, _ShadeColor.rgb, _ShadeSoftness * 4.0 + 0.1);
 
                 float3 viewDirection = normalize(GetWorldSpaceViewDir(input.positionWS));
                 float rim = pow(1.0 - saturate(dot(normal, viewDirection)), _RimPower) * _RimStrength;
