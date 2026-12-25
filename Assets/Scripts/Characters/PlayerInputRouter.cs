@@ -32,7 +32,7 @@ namespace WarOfNyx.Characters
         [SerializeField] private float maxPitch = 75f;
 
         private InputActionAsset _asset;
-        private InputAction _move, _look, _sprint, _walk, _freeLook, _aim, _jump, _crouch, _slide;
+        private InputAction _move, _look, _sprint, _walk, _freeLook, _aim, _jump, _crouch, _slide, _roll;
 
         /// <summary>How far free look can turn the camera away from the aim (degrees, each side).</summary>
         public const float FreeLookMaxYaw = 170f;
@@ -42,7 +42,7 @@ namespace WarOfNyx.Characters
         public const float WalkInputMagnitude = 0.45f;
         private InputAction _fire, _reload, _melee, _slot1, _slot2, _slot3, _nextWeapon, _medkit, _interact;
 
-        private bool _jumpLatched, _crouchLatched, _slideLatched;
+        private bool _jumpLatched, _crouchLatched, _slideLatched, _rollLatched;
         private bool _firePressedLatched, _reloadLatched, _meleeLatched, _nextWeaponLatched, _medkitLatched;
 
         /// <summary>USE / E pressed (client-side: opens the loot panel near a capsule).</summary>
@@ -81,6 +81,9 @@ namespace WarOfNyx.Characters
 
         /// <summary>Touch EYE button held / released.</summary>
         public void SetTouchFreeLook(bool held) => _touchFreeLook = held;
+
+        /// <summary>Touch SLIDE button: a slide request only (the shared gamepad button would also toggle crouch).</summary>
+        public void PressSlide() => _slideLatched = InputEnabled;
         public bool SprintToggled => _sprintToggled;
 
         private void Awake()
@@ -96,11 +99,13 @@ namespace WarOfNyx.Characters
             _jump = map.FindAction(GameInputActions.Jump, true);
             _crouch = map.FindAction(GameInputActions.Crouch, true);
             _slide = map.FindAction(GameInputActions.Slide, true);
+            _roll = map.FindAction(GameInputActions.Roll, true);
 
             // Latch button edges so a press between two simulation steps is never lost.
             _jump.performed += _ => _jumpLatched = InputEnabled;
             _crouch.performed += _ => _crouchLatched = InputEnabled;
             _slide.performed += _ => _slideLatched = InputEnabled;
+            _roll.performed += _ => _rollLatched = InputEnabled;
 
             _fire = map.FindAction(GameInputActions.Fire, true);
             _reload = map.FindAction(GameInputActions.Reload, true);
@@ -263,7 +268,7 @@ namespace WarOfNyx.Characters
         {
             if (!InputEnabled)
             {
-                _jumpLatched = _crouchLatched = _slideLatched = false;
+                _jumpLatched = _crouchLatched = _slideLatched = _rollLatched = false;
                 _sprintToggled = false;
                 return new MovementCommand { Yaw = Yaw, Pitch = Pitch };
             }
@@ -275,7 +280,7 @@ namespace WarOfNyx.Characters
             if (walking && move.sqrMagnitude > WalkInputMagnitude * WalkInputMagnitude)
                 move = move.normalized * WalkInputMagnitude;
 
-            if (_sprintToggled && (move.sqrMagnitude < 0.01f || aim || _crouchLatched || _slideLatched))
+            if (_sprintToggled && (move.sqrMagnitude < 0.01f || aim || _crouchLatched || _slideLatched || _rollLatched))
                 _sprintToggled = false;
 
             var command = new MovementCommand
@@ -289,9 +294,10 @@ namespace WarOfNyx.Characters
                 JumpPressed = _jumpLatched,
                 CrouchPressed = _crouchLatched,
                 SlidePressed = _slideLatched,
+                RollPressed = _rollLatched,
             };
 
-            _jumpLatched = _crouchLatched = _slideLatched = false;
+            _jumpLatched = _crouchLatched = _slideLatched = _rollLatched = false;
             return command;
         }
     }

@@ -35,6 +35,8 @@ namespace WarOfNyx.Core.Networking
             Slot3 = 1u << 11,
             NextWeapon = 1u << 12,
             Medkit = 1u << 13,
+            // Movement (upgrade 2026-12)
+            Roll = 1u << 14,
             // Interact is client-side only (opens the loot panel); taking items is a validated RPC.
         }
 
@@ -80,6 +82,7 @@ namespace WarOfNyx.Core.Networking
             if (command.JumpPressed) b |= Buttons.Jump;
             if (command.CrouchPressed) b |= Buttons.Crouch;
             if (command.SlidePressed) b |= Buttons.Slide;
+            if (command.RollPressed) b |= Buttons.Roll;
             return (uint)b;
         }
 
@@ -97,6 +100,7 @@ namespace WarOfNyx.Core.Networking
                 JumpPressed = (b & Buttons.Jump) != 0,
                 CrouchPressed = (b & Buttons.Crouch) != 0,
                 SlidePressed = (b & Buttons.Slide) != 0,
+                RollPressed = (b & Buttons.Roll) != 0,
             };
             return Sanitize(command);
         }

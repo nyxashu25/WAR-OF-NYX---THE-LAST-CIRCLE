@@ -13,7 +13,7 @@ namespace WarOfNyx.UI.Mobile
     /// Landscape touch layout (spec 18). Built in code for Phase 2; Phase 11 adds the
     /// drag-to-customize editor and per-button scaling.
     ///
-    /// LEFT: floating move joystick, SPRINT (toggle), CROUCH, SLIDE.
+    /// LEFT: floating move joystick, SPRINT (toggle), CROUCH, ROLL, SLIDE. RIGHT also has a ROLL (thumb-reachable while steering).
     /// RIGHT: swipe-to-look zone behind FIRE, AIM, JUMP, RELOAD, MELEE, WEAPON, MEDKIT, USE.
     ///
     /// Buttons are Input System On-Screen Buttons bound to virtual gamepad controls, i.e. the same
@@ -225,7 +225,10 @@ namespace WarOfNyx.UI.Mobile
 
             // Left cluster above the joystick zone.
             AddButton(safe, "CROUCH", "<Gamepad>/buttonEast", BottomLeft, new Vector2(130f, 740f), 120f, active: true);
-            AddButton(safe, "SLIDE", "<Gamepad>/leftShoulder", BottomLeft, new Vector2(280f, 740f), 120f, active: true);
+            // ROLL on both sides: the left one while the right thumb aims, the right one while the left thumb steers.
+            AddButton(safe, "ROLL", "<Gamepad>/leftShoulder", BottomLeft, new Vector2(280f, 740f), 120f, active: true, id: "ROLL_L");
+            // New layout ids for the moved buttons: offsets saved for their old positions must not shift them off-screen.
+            AddToggleButton(safe, "SLIDE", BottomLeft, new Vector2(280f, 890f), 100f, router.PressSlide, id: "SLIDE_TAP");
             _sprintImage = AddToggleButton(safe, "SPRINT", BottomLeft, new Vector2(430f, 740f), 120f, router.ToggleSprint);
 
             // Right cluster (offsets from the bottom-right corner).
@@ -239,7 +242,8 @@ namespace WarOfNyx.UI.Mobile
             AddButton(safe, "MELEE", "<Gamepad>/rightShoulder", BottomRight, new Vector2(-300f, 110f), 110f, active: true);
             AddButton(safe, "WEAPON", "<Gamepad>/rightStickPress", BottomRight, new Vector2(-450f, 120f), 110f, active: true);
             AddButton(safe, "USE", "<Gamepad>/buttonNorth", BottomRight, new Vector2(-270f, 480f), 110f, active: true);
-            AddButton(safe, "MEDKIT", "<Gamepad>/dpad/down", BottomRight, new Vector2(-110f, 500f), 100f, active: true);
+            AddButton(safe, "ROLL", "<Gamepad>/leftShoulder", BottomRight, new Vector2(-110f, 500f), 120f, active: true, id: "ROLL_R");
+            AddButton(safe, "MEDKIT", "<Gamepad>/dpad/down", BottomRight, new Vector2(-110f, 660f), 100f, active: true, id: "MEDKIT_R");
             // EYE (free look, PUBG-style): hold to look around without turning; drag it (or swipe) to steer the view.
             var eye = CreateRoundButton(safe, "EYE", BottomRight, new Vector2(-430f, 500f), 100f, true);
             eye.gameObject.AddComponent<TouchHoldButton>().Changed += router.SetTouchFreeLook;
@@ -310,9 +314,11 @@ namespace WarOfNyx.UI.Mobile
         }
 
         private static Image AddButton(RectTransform parent, string label, string controlPath, Vector2 corner,
-            Vector2 offset, float size, bool active)
+            Vector2 offset, float size, bool active, string id = null)
         {
             var image = CreateRoundButton(parent, label, corner, offset, size, active);
+            if (id != null)
+                image.gameObject.name = "Btn_" + id; // a second button with the same label keeps its own layout entry
             image.gameObject.SetActive(false);
             var button = image.gameObject.AddComponent<OnScreenButton>();
             button.controlPath = controlPath;
@@ -321,9 +327,11 @@ namespace WarOfNyx.UI.Mobile
         }
 
         private static Image AddToggleButton(RectTransform parent, string label, Vector2 corner, Vector2 offset, float size,
-            System.Action onPress)
+            System.Action onPress, string id = null)
         {
             var image = CreateRoundButton(parent, label, corner, offset, size, true);
+            if (id != null)
+                image.gameObject.name = "Btn_" + id;
             image.gameObject.AddComponent<TouchTapButton>().Tapped += onPress;
             return image;
         }

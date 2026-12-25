@@ -41,6 +41,12 @@ namespace WarOfNyx.Gameplay.Characters
         private float _ikWeight;
         private readonly bool[] _footDown = { true, true };
         private float _phaseGuard;
+        private PlayerMovement _subscribed;
+        private Vector3 _rollDirection;
+        private float _rollFacing; // degrees the body is turned toward the roll direction
+
+        /// <summary>A dodge-roll is playing (from the movement model).</summary>
+        public bool Rolling { get; private set; }
 
         public float AimPitch { get; set; }
         public float LookYaw { get; set; }
@@ -94,6 +100,14 @@ namespace WarOfNyx.Gameplay.Characters
                 : transform.parent != null && transform.parent.parent != null ? transform.parent.parent
                 : transform.parent != null ? transform.parent : transform;
             _router = _character.GetComponent<PlayerInputRouter>();
+            if (_movement != _subscribed)
+            {
+                if (_subscribed != null)
+                    _subscribed.Stepped -= OnStepped;
+                _subscribed = _movement;
+                if (_subscribed != null)
+                    _subscribed.Stepped += OnStepped; // every simulation step: no landing or roll event is missed between frames
+            }
             if (rig != _rig)
             {
                 if (_rig != null)
@@ -110,6 +124,18 @@ namespace WarOfNyx.Gameplay.Characters
             }
         }
 
+        /// <summary>Movement events: a roll's direction, and hard landings (absorbed by the Land clip).</summary>
+        private void OnStepped(MovementState state)
+        {
+            if (_animator == null || _animator.runtimeAnimatorController == null)
+                return;
+            if (state.RollStartedThisStep)
+                _rollDirection = new Vector3(state.RollDirX, 0f, state.RollDirZ);
+            // Only a landing that actually costs control (above the hard-landing threshold) absorbs; never on a jump tick.
+            if (state.LandedThisStep && !state.JumpedThisStep && state.LandingRecoveryRemaining > 0f)
+                _animator.SetTrigger(P.Land);
+        }
+
         private void Unsubscribe(WeaponVisualRig rig)
         {
             rig.Hurt -= OnHurt;
@@ -122,6 +148,8 @@ namespace WarOfNyx.Gameplay.Characters
         {
             if (_rig != null)
                 Unsubscribe(_rig);
+            if (_subscribed != null)
+                _subscribed.Stepped -= OnStepped;
         }
 
         private void OnHurt()
@@ -202,7 +230,23 @@ namespace WarOfNyx.Gameplay.Characters
             _animator.SetBool(P.Sprint, sprinting);
             _animator.SetBool(P.Crouch, mode == LocomotionMode.Crouching);
             _animator.SetBool(P.Grounded, mode != LocomotionMode.Airborne || Seated);
+            if (mode == LocomotionMode.Airborne)
+                _animator.ResetTrigger(P.Land); // a stale trigger must not fire on a later jump
             _animator.SetBool(P.Slide, mode == LocomotionMode.Sliding);
+            Rolling = mode == LocomotionMode.Rolling;
+            _animator.SetBool(P.Roll, Rolling);
+            // The body turns to the roll direction (a sideways or backward roll is still a forward tumble), then back.
+            // It squares back up over the last quarter of the roll, so the gun, hand IK, look-at and locomotion (all in
+            // the character's frame) are lined up again when the roll ends.
+            float facing = 0f;
+            if (Rolling && _rollDirection.sqrMagnitude > 0.01f)
+            {
+                float through = _movement != null ? _movement.State.RollElapsed / Mathf.Max(0.01f, _movement.Settings.rollDuration) : 0f;
+                float ease = Mathf.InverseLerp(0.75f, 1f, through);
+                facing = Vector3.SignedAngle(_character.forward, _rollDirection, Vector3.up) * (1f - ease * ease * (3f - 2f * ease));
+            }
+            _rollFacing = Mathf.MoveTowardsAngle(_rollFacing, facing, (Rolling ? 900f : 480f) * dt);
+            transform.localRotation = Quaternion.Euler(0f, _rollFacing, 0f);
             _animator.SetBool(P.Seated, Seated);
             if (!_dead && speed < 0.2f && Time.time > _nextIdleVariant && (_rig == null || (!_rig.Aiming && _rig.ReloadAmount <= 0f)))
             {
@@ -224,6 +268,8 @@ namespace WarOfNyx.Gameplay.Characters
         {
             if (!HoldsFirearm || _rig.Hand == null)
                 return;
+            if (Rolling && ChestBone != null)
+                return; // tucked to the chest in LateUpdate, once the Animator has posed this frame
             var p = _profile;
             bool pistol = _rig.Weapon.id == WeaponCatalog.NeonPistol || _rig.Weapon.id == WeaponCatalog.ViperRevolver;
             var hip = p != null ? p.rifleHip : new Vector3(0.17f, 1.29f, 0.3f);
@@ -269,7 +315,7 @@ namespace WarOfNyx.Gameplay.Characters
         {
             if (_animator == null || layer != 0)
                 return;
-            if (!_dead && !Seated && _head != null && _character != null)
+            if (!_dead && !Seated && !Rolling && _head != null && _character != null)
             {
                 float pitch = Mathf.Clamp(AimPitch, -60f, 60f);
                 var dir = _character.rotation * Quaternion.Euler(pitch, Mathf.Clamp(LookYaw, -80f, 80f), 0f) * Vector3.forward;
@@ -295,8 +341,10 @@ namespace WarOfNyx.Gameplay.Characters
             if (upper == null || lower == null || hand == null)
                 return;
             var target = Vector3.Lerp(hand.position, position.Value, weight);
-            // Elbows down and a little out.
-            var pole = _character.TransformDirection(new Vector3(right ? 0.55f : -0.55f, -0.8f, -0.25f));
+            // Elbows down and a little out (in the chest's frame while the body tumbles).
+            var chest = Rolling ? ChestBone : null;
+            var poleFrame = chest != null ? chest : _character;
+            var pole = poleFrame.TransformDirection(new Vector3(right ? 0.55f : -0.55f, -0.8f, -0.25f));
             LimbIk.Solve(upper, lower, hand, target, pole);
             if (rotation.HasValue)
                 hand.rotation = Quaternion.Slerp(hand.rotation, rotation.Value, weight * 0.9f);
@@ -323,7 +371,7 @@ namespace WarOfNyx.Gameplay.Characters
             }
             // Hands: on the gun (firearms), on the guard pose (blades, between swings), otherwise free.
             bool firearm = HoldsFirearm && _rig.Hand != null;
-            bool bladeGuard = HoldsBlade && !Swinging && _rig.Hand != null && Time.time > _hitUntil;
+            bool bladeGuard = HoldsBlade && !Swinging && !Rolling && _rig.Hand != null && Time.time > _hitUntil;
             _ikWeight = Mathf.MoveTowards(_ikWeight, firearm || bladeGuard ? 1f : 0f, dt * (firearm ? 8f : 5f));
             if (_ikWeight <= 0.001f)
                 return;
@@ -339,7 +387,7 @@ namespace WarOfNyx.Gameplay.Characters
                 if (!_rig.Healing)
                     ArmTo(false, reloading ? gun.TransformPoint(new Vector3(-0.02f, -0.18f, 0.12f)) : left, leftRot, _ikWeight);
             }
-            else if (HoldsBlade)
+            else if (HoldsBlade && !Rolling)
             {
                 // Guard stance: blade forward and up, two-handed for long blades.
                 var guard = _character.TransformPoint(new Vector3(0.12f, 1.08f, 0.3f) * BodyScale);
@@ -384,10 +432,29 @@ namespace WarOfNyx.Gameplay.Characters
 
         // ------------------------------------------------------------------ after the animation
 
+        /// <summary>Upper chest (or chest) of the animated body; null when the avatar has neither.</summary>
+        private Transform ChestBone
+        {
+            get
+            {
+                if (_animator == null)
+                    return null;
+                var chest = _animator.GetBoneTransform(HumanBodyBones.UpperChest);
+                if (chest == null) // explicit check: never ?? on Unity objects
+                    chest = _animator.GetBoneTransform(HumanBodyBones.Chest);
+                return chest;
+            }
+        }
+
         private void LateUpdate()
         {
             if (_animator == null || _character == null)
                 return;
+            // Through the tumble the firearm is tucked tight against this frame's chest (the hands stay on it).
+            var chest = Rolling ? ChestBone : null;
+            if (chest != null && HoldsFirearm && _rig.Hand != null)
+                _rig.Hand.SetPositionAndRotation(chest.TransformPoint(new Vector3(0.1f, -0.12f, 0.2f) * BodyScale),
+                    chest.rotation * Quaternion.Euler(75f, -25f, 0f));
             PlaceHands(Time.deltaTime);
             // Blades ride in the animated right hand (the combo clips swing them).
             if (HoldsBlade && _rig.Hand != null && _rightHand != null)

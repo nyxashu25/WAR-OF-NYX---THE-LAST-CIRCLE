@@ -197,6 +197,13 @@ namespace WarOfNyx.Gameplay.Offline
         private void SimulateCombat(in CombatCommand cmd, float yaw, float pitch, bool aiming, float now, bool firearmsAllowed)
         {
             bool attacked = false;
+            // Dodge-roll rules: weapons stay down through the roll and its recovery (no shots, no swings; aiming
+            // resumes by itself if still held), a running reload carries on, and a medkit is interrupted.
+            bool rolling = Movement.State.IsRollingOrRecovering;
+            // A roll interrupts what the hands were doing: the rest of a burst is dropped (a reload carries on).
+            if (rolling)
+                Slots[ActiveSlot].BurstRemaining = 0;
+            aiming &= !rolling;
             int target = CombatLoadout.ResolveSwitch(ActiveSlot, cmd, i => !Slots[i].IsEmptySlot);
             if (target >= 0)
             {
@@ -219,7 +226,7 @@ namespace WarOfNyx.Gameplay.Offline
                 }
 
                 var meleeWeapon = WeaponRegistry.Get(Slots[CombatLoadout.MeleeSlot].WeaponId);
-                bool wantsMelee = cmd.MeleePressed || (weapon.IsMelee && cmd.FirePressed);
+                bool wantsMelee = !rolling && (cmd.MeleePressed || (weapon.IsMelee && cmd.FirePressed));
                 if (wantsMelee && now >= SwitchReadyAt && meleeWeapon != null && MeleeRules.TryStartSwing(ref Melee, meleeWeapon, now))
                 {
                     Protection.OnAggressiveAction(AggressiveAction.MeleeAttack);
@@ -228,10 +235,13 @@ namespace WarOfNyx.Gameplay.Offline
                     _rig?.PlaySwing(MeleeRules.Current(Melee, meleeWeapon), meleeWeapon);
                     _match.EmitSound(SoundKind.Melee, transform.position, Id);
                 }
+                // A swing begun just before the roll never lands from inside it.
+                if (rolling && Melee.InProgress)
+                    MeleeRules.Cancel(ref Melee);
                 if (meleeWeapon != null && MeleeRules.TryResolve(ref Melee, meleeWeapon, now))
                     ResolveMelee(meleeWeapon, yaw, now);
 
-                if (weapon.IsRanged && now >= SwitchReadyAt && !Melee.InProgress)
+                if (weapon.IsRanged && now >= SwitchReadyAt && !Melee.InProgress && !rolling)
                 {
                     int pool = Inventory.GetAmmo(weapon.ammoType);
                     var decision = WeaponRules.TryFire(ref Slots[ActiveSlot], weapon, now, cmd.FireHeld, cmd.FirePressed, aiming,
@@ -256,7 +266,7 @@ namespace WarOfNyx.Gameplay.Offline
             }
 
             // Medkits: channelled; sprinting or attacking interrupts; consumed only on completion (same rules as online).
-            if (Heal.Active && (attacked || Movement.State.IsSprinting))
+            if (Heal.Active && (attacked || Movement.State.IsSprinting || Movement.State.IsRolling))
                 HealingRules.Interrupt(ref Heal);
             if (cmd.MedkitPressed && !Heal.Active)
             {
@@ -457,7 +467,7 @@ namespace WarOfNyx.Gameplay.Offline
             if (_rig != null)
             {
                 _rig.SetHealing(Alive && Heal.Active);
-                _rig.SetAiming(Alive && Router != null && Router.enabled && Router.AimHeld);
+                _rig.SetAiming(Alive && Router != null && Router.enabled && Router.AimHeld && !Movement.State.IsRollingOrRecovering);
             }
             // Bots' heads and weapons follow their aim (the human's animator reads the input router itself).
             if (_animator == null)

@@ -269,6 +269,8 @@ namespace WarOfNyx.EditorTools.Characters
             Add("Slide", 1f, true, (r, t) => Slide(r, t, style));
             Add("Seated", 2f, true, (r, t) => Seated(r, t, style));
             Add("Hit", 0.45f, false, (r, t) => Hit(r, t, style));
+            Add("Roll", 0.65f, false, (r, t) => Roll(r, t, style));
+            Add("Land", 0.4f, false, (r, t) => Land(r, t, style));
             Add("Death", 1.6f, false, (r, t) => Death(r, t, style));
             Add("Victory", 3f, false, (r, t) => Victory(r, t, style));
             foreach (var pattern in (Core.Combat.MeleePattern[])Enum.GetValues(typeof(Core.Combat.MeleePattern)))
@@ -467,6 +469,88 @@ namespace WarOfNyx.EditorTools.Characters
             var shoulder = r.Shoulder("Left");
             r.Arm("Left", shoulder + new Vector3(-0.25f, -0.25f, 0.2f), new Vector3(-1f, 0f, -0.5f), Quaternion.Euler(0f, 0f, 70f));
             HangingArm(r, "Right", s, 0.1f, 0.25f, 50f);
+        }
+
+        /// <summary>
+        /// Dodge-roll (0.65 s, played over the authored travel of MovementSettings.rollDistance): a drop and reach,
+        /// one forward turn over the right shoulder with knees and arms tucked, then the feet plant and the body
+        /// rises into a low stance that blends back into the run. In place: the travel comes from the movement model.
+        /// </summary>
+        private static void Roll(PoseRig r, float t, MotionStyle s)
+        {
+            float u = Mathf.Clamp01(t / 0.65f);
+            float turn = Mathf.InverseLerp(0.08f, 0.58f, u);
+            float spin = Smooth(turn) * 360f;
+            float shoulderTilt = Mathf.Sin(turn * Mathf.PI) * 26f; // over the right shoulder
+            // Hips: down into the dive, lowest while inverted, back up to a low crouch.
+            float hipsY = u < 0.15f ? Mathf.Lerp(0f, -0.42f, Smooth(u / 0.15f))
+                : u < 0.55f ? -0.42f - 0.14f * Mathf.Sin((u - 0.15f) / 0.4f * Mathf.PI)
+                : Mathf.Lerp(-0.42f, -0.24f, Smooth((u - 0.55f) / 0.45f));
+            float tuck = Smooth(Mathf.InverseLerp(0.04f, 0.2f, u)) * (1f - Smooth(Mathf.InverseLerp(0.5f, 0.66f, u)));
+            float curl = 32f * tuck + 8f;
+            // The somersault goes on the hips AFTER Torso: Torso's head stabilisation must not try to cancel a full turn.
+            Torso(r, s, new Vector3(0f, hipsY, 0.04f * tuck), curl, 0f, 0f, headPitch: 30f * tuck, hipRoll: shoulderTilt);
+            r.Rot("Hips", spin, 0f, shoulderTilt);
+
+            // Legs: push off, knees to the chest through the turn (placed in the hips' frame), then plant.
+            var hips = r["Hips"];
+            for (int leg = 0; leg < 2; leg++)
+            {
+                string side = leg == 0 ? "Left" : "Right";
+                float x = leg == 0 ? -1f : 1f;
+                var ground = u < 0.5f
+                    ? new Vector3(x * 0.13f, Ankle, leg == 0 ? 0.18f : -0.22f)
+                    : new Vector3(x * 0.15f, Ankle, leg == 0 ? 0.1f : -0.18f);
+                var tucked = r.Root.InverseTransformPoint(hips.TransformPoint(new Vector3(x * 0.12f, -0.3f, 0.3f)));
+                var ankle = Vector3.Lerp(ground, tucked, tuck);
+                // Short way round as the legs untuck (spin + 40 is up to 400 degrees); knees bend toward the hips' front.
+                float footPitch = Mathf.LerpAngle(leg == 0 ? 0f : 30f, spin + 40f, tuck);
+                r.Leg(side, ankle, pitch: footPitch, toe: 20f * (1f - tuck), pole: hips.TransformDirection(new Vector3(x * 0.12f, 0f, 1f)));
+            }
+
+            // Arms: reach for the ground, wrap the knees through the turn, then swing back for balance.
+            var chest = r["UpperChest"];
+            float reach = Smooth(Mathf.InverseLerp(0f, 0.12f, u)) * (1f - tuck);
+            for (int arm = 0; arm < 2; arm++)
+            {
+                string side = arm == 0 ? "Left" : "Right";
+                float x = arm == 0 ? -1f : 1f;
+                // Untucking: blend from the knee wrap to the balancing hang (no pop between keys).
+                float hang = Smooth(Mathf.InverseLerp(0.5f, 0.66f, u));
+                float bend = 0.2f + 0.15f * (1f - u);
+                if (hang >= 1f)
+                {
+                    HangingArm(r, side, s, 0.1f, bend, s.FingerCurl + 25f);
+                    continue;
+                }
+                var reaching = new Vector3(x * 0.22f, 0.3f, 0.5f);
+                var wrapped = r.Root.InverseTransformPoint(chest.TransformPoint(new Vector3(x * 0.16f, -0.22f, 0.26f)));
+                var wrist = Vector3.Lerp(Vector3.Lerp(r.Shoulder(side) + new Vector3(0f, -0.45f, 0.1f), reaching, reach), wrapped, tuck);
+                var pole = r.Root.InverseTransformDirection(chest.TransformDirection(new Vector3(x, -0.4f, -0.3f)));
+                r.Arm(side, wrist, pole);
+                float curlNow = s.FingerCurl + 40f * tuck;
+                if (hang > 0f)
+                {
+                    var handNow = Quaternion.Inverse(r.Root.rotation) * r[side + "Hand"].rotation;
+                    var hangWrist = r.Shoulder(side) + new Vector3(x * s.ArmOut, -0.5f + bend * 0.6f, s.WalkElbow + 0.1f + bend);
+                    var hangHand = Quaternion.Euler(-0.1f * 60f - bend * 40f, 0f, x < 0f ? 90f : -90f);
+                    r.Arm(side, Vector3.Lerp(wrist, hangWrist, hang), Vector3.Lerp(pole, new Vector3(x * 0.35f, 0f, -1f), hang).normalized,
+                        Quaternion.Slerp(handNow, hangHand, hang));
+                    curlNow = Mathf.Lerp(curlNow, s.FingerCurl + 25f, hang);
+                }
+                r.Fingers(side, curlNow, 30f);
+            }
+        }
+
+        /// <summary>Absorbing a hard landing (0.4 s): knees and hips give, the torso folds, then the body rises.</summary>
+        private static void Land(PoseRig r, float t, MotionStyle s)
+        {
+            float k = t < 0.07f ? Smooth(t / 0.07f) : 1f - Smooth((t - 0.07f) / 0.33f);
+            Torso(r, s, new Vector3(0f, -0.2f * k, -0.03f * k), 16f * k, 0f, 0f, headPitch: 6f * k, hipPitch: 8f * k);
+            r.Leg("Left", new Vector3(-0.15f, Ankle, 0.07f));
+            r.Leg("Right", new Vector3(0.15f, Ankle, -0.05f));
+            HangingArm(r, "Left", s, 0.08f * k, 0.08f + 0.22f * k, s.FingerCurl + 15f * k);
+            HangingArm(r, "Right", s, 0.08f * k, 0.08f + 0.22f * k, s.FingerCurl + 15f * k);
         }
 
         private static void Seated(PoseRig r, float t, MotionStyle s)

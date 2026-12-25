@@ -97,6 +97,11 @@ namespace WarOfNyx.Gameplay.Offline
 
         /// <summary>Developer capture only: replaces the human driver's stick (x = steer, y = throttle).</summary>
         internal Vector2? DevDriveInput;
+        /// <summary>
+        /// Developer capture only: scripted movement for the human, fed through the same per-tick command path as the
+        /// router. One-shot buttons (jump, crouch, slide, roll) are used on one tick, then cleared.
+        /// </summary>
+        internal MovementCommand? DevMoveInput;
         public int SoundCount { get; private set; }
         public bool Unlocked => Phase == OfflinePhase.Active;
         public float SimulationSpeed { get; set; } = 1f;
@@ -306,12 +311,21 @@ namespace WarOfNyx.Gameplay.Offline
 
             foreach (var c in _combatants)
             {
-                if (!c.Alive)
+                // Combatants a developer showcase took off the stage (deactivated) sit the match out entirely.
+                if (!c.Alive || !c.gameObject.activeInHierarchy)
                     continue;
                 MovementCommand move;
                 CombatCommand combat;
                 if (c.IsBot)
                     c.Bot.Think(Now, TickSeconds, out move, out combat);
+                else if (c == Human && DevMoveInput.HasValue)
+                {
+                    move = DevMoveInput.Value;
+                    combat = default;
+                    var held = move;
+                    held.JumpPressed = held.CrouchPressed = held.SlidePressed = held.RollPressed = false;
+                    DevMoveInput = held;
+                }
                 else if (c.Router != null && c.Router.enabled)
                     c.Router.ConsumeInput(out move, out combat);
                 else
@@ -363,7 +377,7 @@ namespace WarOfNyx.Gameplay.Offline
         {
             foreach (var c in _combatants)
             {
-                if (!c.Alive)
+                if (!c.Alive || !c.gameObject.activeInHierarchy)
                     continue;
                 float zone = 0f;
                 if (zoneLive)
@@ -519,6 +533,8 @@ namespace WarOfNyx.Gameplay.Offline
                 return "That vehicle is gone.";
             if (!Unlocked)
                 return "Wait for the fight to start.";
+            if (c.Movement != null && c.Movement.State.IsRollingOrRecovering)
+                return "Finish the roll first."; // seat entry waits for the roll and its recovery
             var d = v.transform.position - c.Feet;
             d.y = 0f;
             int seat = v.FreeSeat();

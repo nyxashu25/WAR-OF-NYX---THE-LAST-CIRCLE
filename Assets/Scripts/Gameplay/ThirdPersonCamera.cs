@@ -90,8 +90,12 @@ namespace WarOfNyx.Gameplay
                 return;
 
             float dt = Time.unscaledDeltaTime;
-            bool aiming = _input != null && _input.AimHeld;
-            bool lowStance = _movement != null && _movement.State.IsLowStance;
+            // A dodge-roll keeps the camera level: no pivot dip from the short roll capsule, no aim zoom until it ends.
+            bool rolling = _movement != null && _movement.State.IsRollingOrRecovering;
+            bool aiming = _input != null && _input.AimHeld && !rolling;
+            // The roll itself keeps the stance from before it (a crouched roll stays at crouch height, a standing one at
+            // standing height); during the recovery the real stance counts again (crouched if it ended under a ceiling).
+            bool lowStance = _movement != null && (_movement.State.IsRolling ? _movement.State.CrouchToggled : _movement.State.IsLowStance);
 
             _aimBlend = Mathf.MoveTowards(_aimBlend, aiming && !_vehicleView ? 1f : 0f, dt * zoomSharpness * 0.5f);
             _vehicleBlend = Mathf.MoveTowards(_vehicleBlend, _vehicleView ? 1f : 0f, dt * 2.5f);

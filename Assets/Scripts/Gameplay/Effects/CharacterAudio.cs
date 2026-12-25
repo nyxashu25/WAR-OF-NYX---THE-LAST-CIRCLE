@@ -67,6 +67,8 @@ namespace WarOfNyx.Gameplay.Effects
                 FootstepAudio.PlayLand(Surface(), Mathf.InverseLerp(2f, 12f, -state.VelocityY), transform.position, Own);
             if (state.SlideStartedThisStep)
                 FootstepAudio.PlaySlide(transform.position, transform, Own);
+            if (state.RollStartedThisStep)
+                FootstepAudio.PlayRoll(Surface(), transform.position, transform, Own);
         }
     }
 }

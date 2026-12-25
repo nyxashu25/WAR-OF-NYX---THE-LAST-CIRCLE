@@ -36,6 +36,8 @@ namespace WarOfNyx.EditorTools.Characters
             controller.AddParameter(P.Melee, AnimatorControllerParameterType.Trigger);
             controller.AddParameter(P.MeleePattern, AnimatorControllerParameterType.Int);
             controller.AddParameter(P.IdleVariant, AnimatorControllerParameterType.Trigger);
+            controller.AddParameter(P.Roll, AnimatorControllerParameterType.Bool);
+            controller.AddParameter(P.Land, AnimatorControllerParameterType.Trigger);
 
             // ---- Base layer.
             var layers = controller.layers;
@@ -76,6 +78,8 @@ namespace WarOfNyx.EditorTools.Characters
             var seated = State(sm, "Seated", clips["Seated"]);
             var death = State(sm, "Death", clips["Death"]);
             var victory = State(sm, "Victory", clips["Victory"]);
+            var roll = State(sm, "Roll", clips["Roll"]);
+            var land = State(sm, "Land", clips["Land"]);
 
             Go(locomotion, idleVariant, 0.3f, (AnimatorConditionMode.If, P.IdleVariant, 0f), (AnimatorConditionMode.Less, P.Speed, 0.2f));
             Go(idleVariant, locomotion, 0.35f, (AnimatorConditionMode.Greater, P.Speed, 0.25f));
@@ -90,7 +94,20 @@ namespace WarOfNyx.EditorTools.Characters
                 Go(from, air, 0.15f, (AnimatorConditionMode.IfNot, P.Grounded, 0f));
                 Go(from, slide, 0.12f, (AnimatorConditionMode.If, P.Slide, 0f));
             }
+            // Hard landings absorb first (listed before the plain landing so it wins on the same frame).
+            // The absorb needs the ground under the feet (a stale trigger never plays it mid-air), and a jump straight out
+            // of it leaves for the air at once.
+            Go(air, land, 0.05f, (AnimatorConditionMode.If, P.Land, 0f), (AnimatorConditionMode.If, P.Grounded, 0f));
+            Go(air, roll, 0.05f, (AnimatorConditionMode.If, P.Roll, 0f));
             Go(air, locomotion, 0.12f, (AnimatorConditionMode.If, P.Grounded, 0f));
+            Go(land, roll, 0.05f, (AnimatorConditionMode.If, P.Roll, 0f));
+            Go(land, air, 0.1f, (AnimatorConditionMode.IfNot, P.Grounded, 0f));
+            Exit(land, locomotion, 0.85f, 0.15f).interruptionSource = TransitionInterruptionSource.Destination;
+            // Dodge-roll from any grounded state; back to the run (or a crouch) when the movement model ends it.
+            foreach (var from in new[] { locomotion, idleVariant, sprint, crouch, slide })
+                Go(from, roll, 0.05f, (AnimatorConditionMode.If, P.Roll, 0f));
+            Go(roll, crouch, 0.15f, (AnimatorConditionMode.IfNot, P.Roll, 0f), (AnimatorConditionMode.If, P.Crouch, 0f));
+            Go(roll, locomotion, 0.15f, (AnimatorConditionMode.IfNot, P.Roll, 0f));
             Go(slide, locomotion, 0.2f, (AnimatorConditionMode.IfNot, P.Slide, 0f));
             AnyGo(sm, seated, 0.25f, (AnimatorConditionMode.If, P.Seated, 0f), (AnimatorConditionMode.IfNot, P.Dead, 0f));
             Go(seated, locomotion, 0.25f, (AnimatorConditionMode.IfNot, P.Seated, 0f));
@@ -147,12 +164,13 @@ namespace WarOfNyx.EditorTools.Characters
             return t;
         }
 
-        private static void Exit(AnimatorState from, AnimatorState to, float exitTime, float duration)
+        private static AnimatorStateTransition Exit(AnimatorState from, AnimatorState to, float exitTime, float duration)
         {
             var t = from.AddTransition(to);
             t.hasExitTime = true;
             t.exitTime = exitTime;
             t.duration = duration;
+            return t;
         }
 
         private static void AnyGo(AnimatorStateMachine sm, AnimatorState to, float duration, params (AnimatorConditionMode mode, string param, float value)[] conditions)

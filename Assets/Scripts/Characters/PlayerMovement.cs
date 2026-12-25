@@ -130,7 +130,8 @@ namespace WarOfNyx.Characters
             SetCapsuleHeight(MovementModel.CapsuleHeight(_state, _settings));
 
             var start = transform.position;
-            var velocity = new Vector3(_state.VelocityX, _state.VelocityY, _state.VelocityZ);
+            // StepVelocityY: the vertical move averaged over the step, so jumps arc the same at any tick rate.
+            var velocity = new Vector3(_state.VelocityX, _state.StepVelocityY, _state.VelocityZ);
             var flags = _controller.Move(velocity * deltaTime);
             _grounded = _controller.isGrounded;
             var actual = (transform.position - start) / deltaTime;

@@ -7,6 +7,8 @@ namespace WarOfNyx.Core.Movement
         Crouching = 1,
         Sliding = 2,
         Airborne = 3,
+        /// <summary>Directional shoulder dodge-roll: a fixed, authored displacement on the ground (append-only id).</summary>
+        Rolling = 4,
     }
 
     /// <summary>
@@ -29,6 +31,8 @@ namespace WarOfNyx.Core.Movement
         public bool JumpPressed;
         public bool CrouchPressed;
         public bool SlidePressed;
+        /// <summary>Dodge-roll: rolls toward the stick direction, or the facing direction at neutral.</summary>
+        public bool RollPressed;
 
         /// <summary>
         /// Authority-applied speed multiplier (active weapon, later outside-circle effects). Set by the
@@ -83,15 +87,42 @@ namespace WarOfNyx.Core.Movement
         public float CoyoteTimeRemaining;
         public float JumpBufferRemaining;
 
+        // Dodge-roll: time into the roll, its world direction, the recovery after it and the cooldown before the next.
+        public float RollElapsed;
+        public float RollDirX;
+        public float RollDirZ;
+        public float RollRecoveryRemaining;
+        public float RollCooldownRemaining;
+        /// <summary>Set by the collision feedback when the roll ran into something: it ends on the next step.</summary>
+        public bool RollBlocked;
+
+        /// <summary>Landing: reduced control for a moment after a hard landing (longer the harder the impact).</summary>
+        public float LandingRecoveryRemaining;
+        /// <summary>Vertical speed (m/s, positive) of the last landing: animation and audio scale with it.</summary>
+        public float LandingImpact;
+
+        /// <summary>
+        /// Vertical velocity to move the capsule by during this step: the average over the step while airborne, so
+        /// the jump arc (height, time to apex) is the same at any tick rate. Equal to <see cref="VelocityY"/> on the ground.
+        /// </summary>
+        public float StepVelocityY;
+
         // One-step event flags for animation, audio and VFX. Reset at the start of every step.
         public bool JumpedThisStep;
         public bool LandedThisStep;
         public bool SlideStartedThisStep;
+        public bool RollStartedThisStep;
+        public bool RollEndedThisStep;
 
         public float HorizontalSpeed => System.MathF.Sqrt(VelocityX * VelocityX + VelocityZ * VelocityZ);
 
+        public bool IsRolling => Mode == LocomotionMode.Rolling;
+
+        /// <summary>A roll or its recovery: weapons stay down and seats cannot be entered.</summary>
+        public bool IsRollingOrRecovering => Mode == LocomotionMode.Rolling || RollRecoveryRemaining > 0f;
+
         /// <summary>True when the capsule should use the short (crouch) height.</summary>
-        public bool IsLowStance => Mode == LocomotionMode.Crouching || Mode == LocomotionMode.Sliding;
+        public bool IsLowStance => Mode == LocomotionMode.Crouching || Mode == LocomotionMode.Sliding || Mode == LocomotionMode.Rolling;
 
         public static MovementState Initial(float yaw) => new MovementState { Mode = LocomotionMode.Standing, Yaw = yaw };
     }

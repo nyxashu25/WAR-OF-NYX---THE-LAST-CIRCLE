@@ -23,6 +23,20 @@ namespace WarOfNyx.Core.Vehicles
         public float Mass = 1200f;
         /// <summary>Body size (m): width, height, length.</summary>
         public float Width = 2f, Height = 1.4f, Length = 3.8f;
+
+        // Handling character (defaults keep the original three vehicles as they were).
+        /// <summary>How fast the front wheels follow the stick (degrees per second); a slow van turns in late.</summary>
+        public float SteerResponse = 240f;
+        /// <summary>Suspension travel (m): long travel soaks up landings and ruts, short travel stays flat.</summary>
+        public float SuspensionTravel = 0.25f;
+        /// <summary>Suspension damping (0..1 of critical): low bounces, high settles at once.</summary>
+        public float SuspensionDamping = 0.55f;
+        /// <summary>Tyre grip on loose surfaces relative to road tyres (1 = road tyres, &gt;1 = off-road tread).</summary>
+        public float OffRoadGrip = 1f;
+        /// <summary>Anti-roll stiffness (1 = flat like a hatchback, lower = visible lean in corners).</summary>
+        public float RollStiffness = 1f;
+        /// <summary>Centre of mass height above the ground (m): tall vehicles lean and pitch more.</summary>
+        public float CentreOfMassHeight = 0.55f;
     }
 
     /// <summary>The built-in vehicles. The index is the network id: append only.</summary>
@@ -31,6 +45,10 @@ namespace WarOfNyx.Core.Vehicles
         public const string NyxBuggy = "nyx_buggy";
         public const string RaiderTruck = "raider_truck";
         public const string ScoutQuad = "scout_quad";
+        // Nacre Basin roster (2026-12).
+        public const string Rill = "rill";
+        public const string Fen = "fen";
+        public const string Hauler = "hauler";
 
         public static readonly VehicleStats[] All =
         {
@@ -43,6 +61,18 @@ namespace WarOfNyx.Core.Vehicles
             // Light one-seat quad: quickest off the line, fragile.
             new VehicleStats { Id = ScoutQuad, DisplayName = "Scout Quad", Seats = 1, MaxHealth = 600f, TopSpeed = 28f, ReverseSpeed = 7f, Acceleration = 11f,
                 Braking = 20f, SteerDegrees = 36f, Wheelbase = 1.5f, TrackWidth = 1.2f, WheelRadius = 0.36f, Mass = 380f, Width = 1.3f, Height = 1.2f, Length = 2.1f },
+            // Rill: short-wheelbase rally hatchback. Quick to change direction on pavement, stiff and flat, road-biased tyres.
+            new VehicleStats { Id = Rill, DisplayName = "Rill", Seats = 4, MaxHealth = 1000f, TopSpeed = 33f, ReverseSpeed = 9f, Acceleration = 10f,
+                Braking = 17f, SteerDegrees = 34f, Wheelbase = 2.45f, TrackWidth = 1.55f, WheelRadius = 0.32f, Mass = 1050f, Width = 1.78f, Height = 1.42f, Length = 3.95f,
+                SteerResponse = 320f, SuspensionTravel = 0.16f, SuspensionDamping = 0.6f, OffRoadGrip = 0.92f, RollStiffness = 1.15f, CentreOfMassHeight = 0.5f },
+            // Fen: wider 4x4. Long suspension travel and predictable grip on dirt and mud; heavier and slower on asphalt.
+            new VehicleStats { Id = Fen, DisplayName = "Fen", Seats = 4, MaxHealth = 1400f, TopSpeed = 29f, ReverseSpeed = 8f, Acceleration = 8f,
+                Braking = 9.2f, SteerDegrees = 31f, Wheelbase = 2.75f, TrackWidth = 1.72f, WheelRadius = 0.43f, Mass = 1800f, Width = 1.98f, Height = 1.86f, Length = 4.45f,
+                SteerResponse = 220f, SuspensionTravel = 0.3f, SuspensionDamping = 0.5f, OffRoadGrip = 1.35f, RollStiffness = 0.85f, CentreOfMassHeight = 0.72f },
+            // Hauler: tall utility van. Slow steering response, long braking distance, visible body roll; carries four.
+            new VehicleStats { Id = Hauler, DisplayName = "Hauler", Seats = 4, MaxHealth = 1700f, TopSpeed = 25f, ReverseSpeed = 7f, Acceleration = 6f,
+                Braking = 7.4f, SteerDegrees = 29f, Wheelbase = 3.25f, TrackWidth = 1.76f, WheelRadius = 0.38f, Mass = 2600f, Width = 2.02f, Height = 2.45f, Length = 5.25f,
+                SteerResponse = 120f, SuspensionTravel = 0.2f, SuspensionDamping = 0.45f, OffRoadGrip = 0.85f, RollStiffness = 0.55f, CentreOfMassHeight = 0.95f },
         };
 
         public static VehicleStats Get(int index) => index >= 0 && index < All.Length ? All[index] : null;
@@ -108,6 +138,7 @@ namespace WarOfNyx.Core.Vehicles
         /// </summary>
         public static float Accelerate(float speed, float throttle, bool handbrake, VehicleStats v, float dt)
         {
+            // The original arcade model, unchanged for the NYX ISLAND roster (not limited by tyre friction).
             throttle = Clamp(throttle, -1f, 1f);
             if (handbrake)
                 return MoveTowards(speed, 0f, v.Braking * 1.2f * dt);
@@ -121,6 +152,67 @@ namespace WarOfNyx.Core.Vehicles
             float headroom = 1f - Clamp(Math.Abs(speed) / Math.Max(1f, Math.Abs(target)), 0f, 1f);
             float accel = v.Acceleration * (0.35f + 0.65f * headroom);
             return MoveTowards(speed, target, accel * dt);
+        }
+
+        /// <summary>
+        /// As above, on the ground under the wheels: <paramref name="grip"/> is the average friction of the wheels in
+        /// contact (see <see cref="Surfaces.WheelGrip"/>) and limits braking and drive force; <paramref name="rollingDrag"/>
+        /// (m/s²) slows a coasting vehicle (mud and sand drag much more than asphalt).
+        /// </summary>
+        public static float Accelerate(float speed, float throttle, bool handbrake, VehicleStats v, float dt, float grip, float rollingDrag)
+        {
+            throttle = Clamp(throttle, -1f, 1f);
+            grip = Clamp(grip, 0.05f, 1.2f);
+            float brakeLimit = Surfaces.BrakingLimit(grip, v);
+            // Ground and air resistance act in every case, and braking never stops slower than coasting would.
+            float resist = rollingDrag + Math.Abs(speed) * 0.08f;
+            float coast = 2.25f + resist;
+            if (handbrake)
+                return MoveTowards(speed, 0f, Math.Max(Math.Min(v.Braking * 1.2f, grip * Surfaces.Gravity) + resist, coast) * dt);
+            if (Math.Abs(throttle) < 0.05f)
+                return MoveTowards(speed, 0f, coast * dt);
+            bool braking = speed * throttle < 0f && Math.Abs(speed) > 0.3f;
+            if (braking)
+                return MoveTowards(speed, 0f, Math.Max(brakeLimit * Math.Abs(throttle) + resist, coast) * dt);
+            float target = throttle > 0f ? v.TopSpeed * throttle : -v.ReverseSpeed * -throttle;
+            // Acceleration fades as the engine nears top speed; wheelspin caps it on slippery ground; loose ground drags.
+            float headroom = 1f - Clamp(Math.Abs(speed) / Math.Max(1f, Math.Abs(target)), 0f, 1f);
+            float accel = Math.Min(v.Acceleration * (0.35f + 0.65f * headroom), grip * Surfaces.Gravity * 0.9f);
+            // Drag always opposes motion: above the target it helps slow down; where it beats the engine (deep water,
+            // soft sand on a heavy van) the vehicle loses speed instead of holding it.
+            float drag = Math.Max(0f, rollingDrag - 0.25f);
+            if (speed * target >= 0f && Math.Abs(speed) > Math.Abs(target))
+                return MoveTowards(speed, target, (accel + drag) * dt);
+            float net = accel - drag;
+            return net >= 0f ? MoveTowards(speed, target, net * dt) : MoveTowards(speed, 0f, -net * dt);
+        }
+
+        /// <summary>
+        /// Steering input as the wheels see it: follows the stick at the vehicle's steering response, and returns to
+        /// centre faster than it turns in (touch and keyboard steering feel settled, not twitchy).
+        /// </summary>
+        public static float SteerInput(float current, float target, VehicleStats v, float dt)
+        {
+            target = Clamp(target, -1f, 1f);
+            float rate = v.SteerResponse / Math.Max(1f, v.SteerDegrees); // full lock per second
+            bool centring = Math.Abs(target) < Math.Abs(current) || target * current < 0f;
+            return MoveTowards(current, target, rate * (centring ? 1.8f : 1f) * dt);
+        }
+
+        /// <summary>Distance (m) to stop from <paramref name="speed"/> braking fully at this wheel friction (for tuning and tests).</summary>
+        public static float StoppingDistance(float speed, float grip, VehicleStats v, float dt = 1f / 60f)
+        {
+            float distance = 0f;
+            float s = Math.Abs(speed);
+            for (int i = 0; i < 100000 && s > 0f; i++)
+            {
+                float next = Math.Abs(Accelerate(s, -1f, false, v, dt, grip, Surfaces.Of(SurfaceKind.Asphalt).RollingDrag));
+                if (s <= 0.3f)
+                    next = Math.Max(0f, s - Surfaces.BrakingLimit(grip, v) * dt);
+                distance += (s + next) * 0.5f * dt;
+                s = next;
+            }
+            return distance;
         }
 
         /// <summary>Front-wheel angle (degrees): full lock when slow, less at speed so the vehicle stays controllable.</summary>
@@ -179,6 +271,14 @@ namespace WarOfNyx.Core.Vehicles
             var random = new Random(unchecked(seed * 73 + slot * 9973));
             double r = random.NextDouble();
             return r < 0.5 ? 0 : r < 0.78 ? 1 : 2;
+        }
+
+        /// <summary>Nacre Basin's roster: Rill hatchbacks most often, Fen 4x4s, and a few Hauler vans (deterministic).</summary>
+        public static int NacreTypeFor(int seed, int slot)
+        {
+            var random = new Random(unchecked(seed * 131 + slot * 7919));
+            double r = random.NextDouble();
+            return r < 0.45 ? VehicleCatalog.IndexOf(VehicleCatalog.Rill) : r < 0.8 ? VehicleCatalog.IndexOf(VehicleCatalog.Fen) : VehicleCatalog.IndexOf(VehicleCatalog.Hauler);
         }
 
         private static float Clamp(float v, float min, float max) => v < min ? min : v > max ? max : v;

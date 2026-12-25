@@ -128,6 +128,14 @@ namespace WarOfNyx.Gameplay.World
                 Application.Quit(0);
                 yield break;
             }
+            if (_only == "movement")
+            {
+                weather?.Begin(new AtmospherePlan { Time = TimeOfDay.Day, Start = WeatherKind.Clear, Later = WeatherKind.Clear, ChangeAt = float.PositiveInfinity });
+                yield return MovementShowcase();
+                Debug.Log($"[WarOfNyx][DevCapture] Done: {_index} screenshots.");
+                Application.Quit(0);
+                yield break;
+            }
             if (_only == "imported")
             {
                 weather?.Begin(new AtmospherePlan { Time = TimeOfDay.Day, Start = WeatherKind.Clear, Later = WeatherKind.Clear, ChangeAt = float.PositiveInfinity });
@@ -375,7 +383,7 @@ namespace WarOfNyx.Gameplay.World
                 follow.enabled = false;
             var basePos = human.Feet + human.transform.forward * 12f;
             var shown = new System.Collections.Generic.List<Offline.OfflineVehicle>();
-            for (int type = 0; type < Core.Vehicles.VehicleCatalog.All.Length; type++)
+            for (int type = 0; type < 3; type++) // the NYX ISLAND roster (the Nacre Basin vehicles get their own showcase)
             {
                 var spot = basePos + human.transform.right * (type - 1) * 7f;
                 var v = match.SpawnVehicle(type, type, new Vector3(spot.x, Ground(spot.x, spot.z), spot.z), human.Yaw + 30f);
@@ -485,6 +493,201 @@ namespace WarOfNyx.Gameplay.World
             var rig = Effects.WeaponVisualRig.Attach(root, visual);
             rig?.ShowWeapon(Core.Combat.WeaponCatalog.Get(weaponId));
             return (root, rig);
+        }
+
+        /// <summary>
+        /// The movement upgrade in a running match, on the real player through the match's own command path: sprint and
+        /// the coast after releasing it, forward and sideways dodge-rolls filmed side-on frame by frame, rolls and jumps at
+        /// 30 and 60 render FPS with the travel measured on the simulation ticks, how far the real follow camera moves
+        /// vertically through a roll, and a hard landing.
+        /// </summary>
+        private IEnumerator MovementShowcase()
+        {
+            var match = Offline.OfflineMatch.Instance;
+            var cam = Camera.main;
+            if (match == null || cam == null || match.Human == null)
+                yield break;
+            var human = match.Human;
+            var movement = human.Movement;
+            var follow = cam.GetComponent<ThirdPersonCamera>();
+            while (!match.Unlocked)
+                yield return null;
+            foreach (var c in FindObjectsByTypeSafe<Offline.OfflineCombatant>())
+                if (c != human)
+                    c.gameObject.SetActive(false); // only the player on the stage
+            human.Protection = default;
+
+            var stage = new Vector3(-30f, Ground(-30f, -60f), -60f);
+            Vector3 previous = human.transform.position, rollFrom = Vector3.zero;
+            float rollDistance = -1f, peak = float.MinValue, landImpact = 0f, landRecovery = 0f;
+            int rollSteps = 0;
+            System.Action<Core.Movement.MovementState> onStep = st =>
+            {
+                var now = human.transform.position;
+                if (st.RollStartedThisStep)
+                {
+                    rollFrom = previous; // the start step already moved: measure from before it
+                    rollSteps = 0;
+                }
+                if (st.Mode == Core.Movement.LocomotionMode.Rolling)
+                    rollSteps++;
+                if (st.RollEndedThisStep)
+                {
+                    var d = previous - rollFrom; // the roll's last move was the previous step
+                    d.y = 0f;
+                    rollDistance = d.magnitude;
+                }
+                if (st.LandedThisStep)
+                {
+                    landImpact = st.LandingImpact;
+                    landRecovery = st.LandingRecoveryRemaining;
+                }
+                peak = Mathf.Max(peak, now.y);
+                previous = now;
+            };
+            movement.Stepped += onStep;
+            Core.Movement.MovementCommand Cmd(float x = 0f, float y = 0f, bool sprint = false, bool roll = false, bool jump = false) =>
+                new Core.Movement.MovementCommand { MoveX = x, MoveY = y, SprintHeld = sprint, RollPressed = roll, JumpPressed = jump, Yaw = 0f, Pitch = 5f };
+            void SideView(float distance = 4.2f)
+            {
+                var p = human.transform.position;
+                cam.transform.position = p + new Vector3(distance, 1.15f, 0.6f);
+                cam.transform.LookAt(p + Vector3.up * 0.75f);
+            }
+            void Reset()
+            {
+                match.DevMoveInput = Cmd();
+                movement.Teleport(stage + Vector3.up * 0.05f, 0f);
+                human.Router?.SetAim(0f, 5f);
+            }
+
+            if (follow != null)
+                follow.enabled = false;
+            Reset();
+            yield return new WaitForSeconds(0.8f);
+            SideView();
+            yield return Capture("movement_01_stand");
+
+            // Sprint, then release the stick: momentum carries.
+            match.DevMoveInput = Cmd(y: 1f, sprint: true);
+            for (float t = 0f; t < 1.6f; t += Time.deltaTime)
+            {
+                SideView();
+                yield return null;
+            }
+            yield return Capture("movement_02_sprint");
+            var releasedAt = human.transform.position;
+            match.DevMoveInput = Cmd();
+            for (float t = 0f; t < 1.2f; t += Time.deltaTime)
+            {
+                SideView();
+                yield return null;
+            }
+            var coast = human.transform.position - releasedAt;
+            coast.y = 0f;
+            Debug.Log($"[WarOfNyx][DevCapture] movement: coast after releasing a sprint {coast.magnitude:0.00} m (target about 1.5 m)");
+
+            // Forward roll, side-on, every frame (the frames make the roll clip).
+            Reset();
+            yield return new WaitForSeconds(0.6f);
+            rollDistance = -1f;
+            match.DevMoveInput = Cmd(roll: true);
+            for (int k = 0; k < 26; k++)
+            {
+                SideView();
+                yield return Capture($"movement_roll_forward_{k:00}");
+                yield return new WaitForSeconds(0.03f);
+            }
+            Debug.Log($"[WarOfNyx][DevCapture] movement: forward roll {rollDistance:0.000} m over {rollSteps} ticks (target 2.0 m, 0.65 s = 39 ticks)");
+
+            // Sideways roll (stick right, facing forward): the body turns to the roll and tumbles forward.
+            Reset();
+            yield return new WaitForSeconds(0.6f);
+            rollDistance = -1f;
+            match.DevMoveInput = Cmd(x: 1f, roll: true);
+            for (int k = 0; k < 14; k++)
+            {
+                var p = human.transform.position;
+                cam.transform.position = p + new Vector3(0.8f, 1.2f, 4.6f);
+                cam.transform.LookAt(p + Vector3.up * 0.75f);
+                yield return Capture($"movement_roll_side_{k:00}");
+                yield return new WaitForSeconds(0.05f);
+            }
+            Debug.Log($"[WarOfNyx][DevCapture] movement: sideways roll {rollDistance:0.000} m");
+
+            // The same roll and a jump at 30 and 60 render FPS (the simulation tick stays 60 Hz).
+            int vSync = QualitySettings.vSyncCount;
+            QualitySettings.vSyncCount = 0;
+            foreach (int fps in new[] { 30, 60 })
+            {
+                Application.targetFrameRate = fps;
+                Reset();
+                yield return new WaitForSeconds(0.6f);
+                rollDistance = -1f;
+                int frames = 0;
+                match.DevMoveInput = Cmd(roll: true);
+                for (float t = 0f; t < 1f; t += Time.deltaTime)
+                {
+                    frames++;
+                    SideView();
+                    yield return null;
+                }
+                Debug.Log($"[WarOfNyx][DevCapture] movement: at {fps} FPS ({frames} frames in 1 s) the roll travelled {rollDistance:0.000} m");
+                Reset();
+                yield return new WaitForSeconds(0.6f);
+                float floor = human.transform.position.y;
+                peak = float.MinValue;
+                match.DevMoveInput = Cmd(jump: true);
+                for (float t = 0f; t < 1.2f; t += Time.deltaTime)
+                {
+                    SideView();
+                    yield return null;
+                }
+                Debug.Log($"[WarOfNyx][DevCapture] movement: at {fps} FPS the jump peaked {peak - floor:0.000} m above the ground (setting {movement.Settings.jumpHeight:0.00} m)");
+            }
+            Application.targetFrameRate = -1;
+            QualitySettings.vSyncCount = vSync;
+
+            // The real follow camera through a roll: how much does it move vertically?
+            if (follow != null)
+            {
+                Reset();
+                follow.enabled = true;
+                yield return new WaitForSeconds(1f);
+                float camLow = float.MaxValue, camHigh = float.MinValue;
+                match.DevMoveInput = Cmd(roll: true);
+                for (float t = 0f; t < 0.9f; t += Time.deltaTime)
+                {
+                    float y = cam.transform.position.y - human.transform.position.y;
+                    camLow = Mathf.Min(camLow, y);
+                    camHigh = Mathf.Max(camHigh, y);
+                    if (t > 0.3f && t - Time.deltaTime <= 0.3f)
+                        yield return Capture("movement_ingame_roll");
+                    yield return null;
+                }
+                Debug.Log($"[WarOfNyx][DevCapture] movement: follow camera height range during a roll {(camHigh - camLow) * 100f:0.0} cm");
+                follow.enabled = false;
+            }
+
+            // A hard landing from 6 m.
+            Reset();
+            yield return new WaitForSeconds(0.5f);
+            landImpact = 0f;
+            movement.Teleport(stage + Vector3.up * 6f, 0f);
+            for (float t = 0f; t < 1.6f; t += Time.deltaTime)
+            {
+                SideView(5f);
+                if (landImpact > 0f && t > 0f)
+                {
+                    yield return Capture("movement_hard_landing");
+                    break;
+                }
+                yield return null;
+            }
+            Debug.Log($"[WarOfNyx][DevCapture] movement: landing from 6 m: impact {landImpact:0.0} m/s, recovery {landRecovery:0.00} s");
+
+            movement.Stepped -= onStep;
+            match.DevMoveInput = null;
         }
 
         /// <summary>

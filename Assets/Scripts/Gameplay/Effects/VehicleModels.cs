@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using WarOfNyx.Core.Vehicles;
@@ -56,7 +57,7 @@ namespace WarOfNyx.Gameplay.Effects
             int key = type * PaintCount + paint;
             if (Cache.TryGetValue(key, out var model) && model.Body != null)
                 return model;
-            model = Build(type, stats, Paints[type][paint]);
+            model = Build(type, stats, Paints[Math.Min(type, Paints.Length - 1)][paint]); // Nacre roster bodies: see KNOWN_ISSUES
             Cache[key] = model;
             return model;
         }

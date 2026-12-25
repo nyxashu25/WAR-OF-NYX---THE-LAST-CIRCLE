@@ -508,7 +508,7 @@ namespace WarOfNyx.Gameplay.Effects
     {
         private const int Variants = 4;
         private static readonly Dictionary<FootSurface, AudioClip[]> Steps = new Dictionary<FootSurface, AudioClip[]>();
-        private static AudioClip _jump, _land, _slide;
+        private static AudioClip _jump, _land, _slide, _roll;
 
         public static void PlayStep(FootSurface surface, float intensity, Vector3 position, bool own)
         {
@@ -578,6 +578,26 @@ namespace WarOfNyx.Gameplay.Effects
                 _slide = s.ToClip("Slide");
             }
             AudioPool.Play(_slide, position, own ? 0.55f : 0.85f, 1f, 2f, 30f, follow);
+        }
+
+        /// <summary>Dodge-roll: a cloth rush, the shoulder meeting the ground, the gear rattling, the feet planting.</summary>
+        public static void PlayRoll(FootSurface surface, Vector3 position, Transform follow, bool own)
+        {
+            if (Application.isBatchMode)
+                return;
+            if (_roll == null)
+            {
+                var s = new Synth(0.75f, 22050, 11);
+                s.Noise(0f, 0.3f, 0.45f, 0.03f, 0.1f, 1600f, 250f, 3000f);   // cloth rush into the dive
+                s.Tone(0.2f, 95f, 60f, 0.14f, 0.8f, 0.05f);                  // shoulder meets the ground
+                s.Noise(0.2f, 0.18f, 0.5f, 0.002f, 0.04f, 1100f, 70f);
+                s.Grains(0.22f, 0.25f, 22, 0.18f, 4200f);                    // gear and straps rattle
+                s.Noise(0.5f, 0.12f, 0.3f, 0.003f, 0.03f, 1400f, 90f);       // feet plant
+                s.Normalize(0.75f);
+                _roll = s.ToClip("Roll");
+            }
+            AudioPool.Play(_roll, position, own ? 0.6f : 0.9f, Random.Range(0.95f, 1.05f), 2f, 30f, follow);
+            PlayStep(surface, 0.5f, position, own);
         }
 
         private static AudioClip Step(FootSurface surface, int variant)

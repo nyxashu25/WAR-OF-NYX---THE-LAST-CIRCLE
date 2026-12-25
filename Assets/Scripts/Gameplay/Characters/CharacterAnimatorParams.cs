@@ -21,6 +21,8 @@ namespace WarOfNyx.Gameplay.Characters
         public const string MeleePattern = "MeleePattern";
         public const string MeleeRate = "MeleeRate";     // playback multiplier so the strike lands on the server's windup
         public const string IdleVariant = "IdleVariant";
+        public const string Roll = "Roll";               // dodge-roll in progress
+        public const string Land = "Land";               // hard landing (trigger)
 
         /// <summary>Clip names every character provides (the base controller's slots; per-character overrides).</summary>
         public static readonly string[] Clips =
@@ -28,6 +30,7 @@ namespace WarOfNyx.Gameplay.Characters
             "Idle", "IdleVariant", "WalkF", "WalkB", "WalkL", "WalkR", "RunF", "RunB", "RunL", "RunR", "Sprint",
             "CrouchIdle", "CrouchWalk", "Air", "Slide", "Seated", "Hit", "Death", "Victory",
             "Melee_HorizontalSlash", "Melee_BackhandSlash", "Melee_OverheadStrike", "Melee_Thrust", "Melee_RisingSlash", "Melee_SpinSlash", "Melee_QuickStab",
+            "Roll", "Land",
         };
 
         /// <summary>Where the blade connects within each melee clip (fraction of the clip), for timing.</summary>

@@ -21,10 +21,12 @@ namespace WarOfNyx.Tests
         }
 
         [Test]
-        public void Catalog_HasThreeDistinctVehicles()
+        public void Catalog_HasDistinctVehicles_NyxRosterFirst()
         {
-            Assert.That(VehicleCatalog.All.Length, Is.EqualTo(3));
-            Assert.That(VehicleCatalog.All.Select(v => v.Id).Distinct().Count(), Is.EqualTo(3));
+            Assert.That(VehicleCatalog.All.Length, Is.EqualTo(6), "NYX ISLAND's three, then Nacre Basin's Rill, Fen and Hauler (append-only ids)");
+            Assert.That(VehicleCatalog.All.Select(v => v.Id).Distinct().Count(), Is.EqualTo(6));
+            Assert.That(VehicleCatalog.IndexOf(VehicleCatalog.NyxBuggy), Is.EqualTo(0));
+            Assert.That(VehicleCatalog.IndexOf(VehicleCatalog.Rill), Is.EqualTo(3));
             var buggy = VehicleCatalog.Get(VehicleCatalog.IndexOf(VehicleCatalog.NyxBuggy));
             var truck = VehicleCatalog.Get(VehicleCatalog.IndexOf(VehicleCatalog.RaiderTruck));
             var quad = VehicleCatalog.Get(VehicleCatalog.IndexOf(VehicleCatalog.ScoutQuad));
@@ -188,6 +190,105 @@ namespace WarOfNyx.Tests
             Assert.That(again.Select(s => s.X), Is.EqualTo(spots.Select(s => s.X)), "deterministic");
             var extra = ScatterPlanner.Plan(10, 0f, 0f, 200f, 10f, 5, new OpenGround(), (x, y, z) => z > 0f);
             Assert.That(extra.All(s => s.Z > 0f), "the extra check (vehicle clearance) applies");
+        }
+
+        // ------------------------------------------------------------ surfaces and the Nacre Basin roster (2026-12)
+
+        private static VehicleStats Nacre(string id) => VehicleCatalog.Get(VehicleCatalog.IndexOf(id));
+
+        [Test]
+        public void Mud_StopsLaterThanAsphalt_ForEveryNacreVehicle()
+        {
+            foreach (var id in new[] { VehicleCatalog.Rill, VehicleCatalog.Fen, VehicleCatalog.Hauler })
+            {
+                var v = Nacre(id);
+                float asphalt = VehicleRules.StoppingDistance(20f, Surfaces.WheelGrip(SurfaceKind.Asphalt, v), v);
+                float mud = VehicleRules.StoppingDistance(20f, Surfaces.WheelGrip(SurfaceKind.Mud, v), v);
+                float half = VehicleRules.StoppingDistance(20f, (Surfaces.WheelGrip(SurfaceKind.Asphalt, v) + Surfaces.WheelGrip(SurfaceKind.Mud, v)) * 0.5f, v);
+                TestContext.WriteLine($"{v.DisplayName}: stop from 72 km/h: asphalt {asphalt:0.0} m, two wheels in mud {half:0.0} m, mud {mud:0.0} m");
+                Assert.That(mud, Is.GreaterThan(asphalt * 1.4f), id + ": mud stops much later (least for the 4x4's off-road tyres)");
+                Assert.That(half, Is.InRange(asphalt, mud), id + ": two wheels in the mud fall in between");
+            }
+            Assert.That(VehicleRules.StoppingDistance(20f, 1f, Nacre(VehicleCatalog.Hauler)),
+                Is.GreaterThan(VehicleRules.StoppingDistance(20f, 1f, Nacre(VehicleCatalog.Rill)) * 1.3f), "the van brakes longer");
+            Assert.That(VehicleRules.StoppingDistance(20f, Surfaces.WheelGrip(SurfaceKind.Mud, Nacre(VehicleCatalog.Fen)), Nacre(VehicleCatalog.Fen)),
+                Is.LessThan(VehicleRules.StoppingDistance(20f, Surfaces.WheelGrip(SurfaceKind.Mud, Nacre(VehicleCatalog.Rill)), Nacre(VehicleCatalog.Rill))),
+                "the 4x4 holds the mud better than the hatchback");
+        }
+
+        [Test]
+        public void OffRoadTyres_NeverOutGripDryAsphalt()
+        {
+            foreach (var v in VehicleCatalog.All)
+                foreach (SurfaceKind kind in System.Enum.GetValues(typeof(SurfaceKind)))
+                    Assert.That(Surfaces.WheelGrip(kind, v), Is.InRange(0.05f, 1f), $"{v.Id} on {kind}");
+        }
+
+        [Test]
+        public void Coasting_DragsMoreOnMud()
+        {
+            var v = Nacre(VehicleCatalog.Rill);
+            float asphalt = 15f, mud = 15f;
+            for (int i = 0; i < 60; i++)
+            {
+                asphalt = VehicleRules.Accelerate(asphalt, 0f, false, v, 1f / 60f, 1f, Surfaces.Of(SurfaceKind.Asphalt).RollingDrag);
+                mud = VehicleRules.Accelerate(mud, 0f, false, v, 1f / 60f, Surfaces.WheelGrip(SurfaceKind.Mud, v), Surfaces.Of(SurfaceKind.Mud).RollingDrag);
+            }
+            Assert.That(mud, Is.LessThan(asphalt - 1.5f));
+        }
+
+        [Test]
+        public void Steering_ReturnsToCentreFaster_AndTheVanTurnsInLate()
+        {
+            var rill = Nacre(VehicleCatalog.Rill);
+            var hauler = Nacre(VehicleCatalog.Hauler);
+            float turnIn = 0f, centre = 1f;
+            int inSteps = 0, outSteps = 0;
+            while (turnIn < 0.99f && inSteps < 500)
+            {
+                turnIn = VehicleRules.SteerInput(turnIn, 1f, rill, 1f / 60f);
+                inSteps++;
+            }
+            while (centre > 0.01f && outSteps < 500)
+            {
+                centre = VehicleRules.SteerInput(centre, 0f, rill, 1f / 60f);
+                outSteps++;
+            }
+            Assert.That(outSteps, Is.LessThan(inSteps), "self-centring is quicker than turning in");
+            float rillAfter = VehicleRules.SteerInput(0f, 1f, rill, 0.1f);
+            float haulerAfter = VehicleRules.SteerInput(0f, 1f, hauler, 0.1f);
+            Assert.That(haulerAfter, Is.LessThan(rillAfter * 0.6f), "the Hauler responds more slowly");
+        }
+
+        [Test]
+        public void NacreRoster_HasDistinctHandling()
+        {
+            var rill = Nacre(VehicleCatalog.Rill);
+            var fen = Nacre(VehicleCatalog.Fen);
+            var hauler = Nacre(VehicleCatalog.Hauler);
+            Assert.That(rill.Wheelbase, Is.LessThan(fen.Wheelbase), "short-wheelbase hatchback");
+            Assert.That(fen.SuspensionTravel, Is.GreaterThan(rill.SuspensionTravel * 1.5f), "long-travel 4x4");
+            Assert.That(fen.TrackWidth, Is.GreaterThan(rill.TrackWidth));
+            Assert.That(hauler.RollStiffness, Is.LessThan(fen.RollStiffness), "the van leans the most");
+            Assert.That(hauler.CentreOfMassHeight, Is.GreaterThan(fen.CentreOfMassHeight));
+            Assert.That(hauler.Height, Is.GreaterThan(fen.Height), "tall van");
+            foreach (var v in new[] { rill, fen, hauler })
+                Assert.That(v.Seats, Is.EqualTo(4));
+        }
+
+        [Test]
+        public void NacreSpawns_UseOnlyTheNacreRoster_Deterministically()
+        {
+            var counts = new int[VehicleCatalog.All.Length];
+            for (int slot = 0; slot < 300; slot++)
+            {
+                int type = VehicleRules.NacreTypeFor(7, slot);
+                Assert.That(type, Is.EqualTo(VehicleRules.NacreTypeFor(7, slot)));
+                counts[type]++;
+            }
+            Assert.That(counts[0] + counts[1] + counts[2], Is.EqualTo(0));
+            Assert.That(counts[VehicleCatalog.IndexOf(VehicleCatalog.Rill)], Is.GreaterThan(counts[VehicleCatalog.IndexOf(VehicleCatalog.Hauler)]));
+            Assert.That(counts[VehicleCatalog.IndexOf(VehicleCatalog.Hauler)], Is.GreaterThan(0));
         }
     }
 }

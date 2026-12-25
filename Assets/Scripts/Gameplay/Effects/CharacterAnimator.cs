@@ -99,6 +99,13 @@ namespace WarOfNyx.Gameplay.Effects
 
             if (Seated)
             {
+                // No leftover roll turn on the jointed body for the whole ride.
+                _tumbleFacing = _spin = _tilt = _drop = 0f;
+                if (_restFrameStored)
+                {
+                    frame.localRotation = _restFrameRotation;
+                    frame.localPosition = _restFramePosition;
+                }
                 PoseSeated(frame);
                 _hasLast = false; // no velocity spike when stepping out
                 return;
@@ -123,6 +130,9 @@ namespace WarOfNyx.Gameplay.Effects
             {
                 mode = _movement.State.Mode;
                 sprinting = _movement.State.IsSprinting;
+                // A character that died mid-roll stops tumbling (its controller is switched off on defeat).
+                if (mode == LocomotionMode.Rolling && !_movement.Controller.enabled)
+                    mode = LocomotionMode.Standing;
             }
             if (_router != null && _router.enabled)
             {
@@ -134,7 +144,8 @@ namespace WarOfNyx.Gameplay.Effects
             _moveBlend = Mathf.Lerp(_moveBlend, Mathf.Clamp01(speed / 0.8f), k);
             _runBlend = Mathf.Lerp(_runBlend, Mathf.InverseLerp(2.2f, 4f, speed), k);
             _sprintBlend = Mathf.Lerp(_sprintBlend, sprinting ? 1f : 0f, k);
-            _crouchBlend = Mathf.Lerp(_crouchBlend, mode == LocomotionMode.Crouching ? 1f : 0f, k);
+            // A dodge-roll folds the legs like a deep crouch; the tumble itself is applied to the whole body below.
+            _crouchBlend = Mathf.Lerp(_crouchBlend, mode == LocomotionMode.Crouching || mode == LocomotionMode.Rolling ? 1f : 0f, k);
             _airBlend = Mathf.Lerp(_airBlend, mode == LocomotionMode.Airborne ? 1f : 0f, 1f - Mathf.Exp(-14f * dt));
             _slideBlend = Mathf.Lerp(_slideBlend, mode == LocomotionMode.Sliding ? 1f : 0f, 1f - Mathf.Exp(-14f * dt));
             _aimBlend = Mathf.Lerp(_aimBlend, _rig != null && _rig.Aiming ? 1f : 0f, 1f - Mathf.Exp(-14f * dt));
@@ -149,10 +160,52 @@ namespace WarOfNyx.Gameplay.Effects
                 _phase += dt * Mathf.PI * speed / Mathf.Max(stride, 0.3f);
             _phase %= Mathf.PI * 4f;
 
+            // The tumble turns the whole frame first, so the weapon placed by PoseArms rides in this frame's pose.
+            Tumble(frame, mode, dt);
             var swing = SwingPose(out bool swinging, out float spin, out float lunge);
             PosePelvis(stride, bobAmp, spin, lunge, moveDir);
             PoseLegs(frame, moveDir, stride, lift);
             PoseArms(frame, swing, swinging, spin);
+        }
+
+        private Vector3 _restFramePosition;
+        private Quaternion _restFrameRotation = Quaternion.identity;
+        private bool _restFrameStored;
+        private float _tumbleFacing, _spin, _tilt, _drop;
+
+        /// <summary>
+        /// Dodge-roll on the jointed body: the posed body turns once forward around its centre, over the right shoulder,
+        /// facing the roll direction, low and tucked (the travel comes from the movement model).
+        /// </summary>
+        private void Tumble(Transform frame, LocomotionMode mode, float dt)
+        {
+            if (!_restFrameStored)
+            {
+                _restFramePosition = frame.localPosition;
+                _restFrameRotation = frame.localRotation;
+                _restFrameStored = true;
+            }
+            bool rolling = mode == LocomotionMode.Rolling && _movement != null;
+            float u = rolling ? Mathf.Clamp01(_movement.State.RollElapsed / Mathf.Max(0.05f, _movement.Settings.rollDuration)) : 0f;
+            float turn = Mathf.InverseLerp(0.08f, 0.58f, u);
+            float spin = turn * turn * (3f - 2f * turn) * 360f;
+            float tilt = Mathf.Sin(turn * Mathf.PI) * 26f;
+            float facing = 0f;
+            if (rolling)
+            {
+                var dir = new Vector3(_movement.State.RollDirX, 0f, _movement.State.RollDirZ);
+                if (dir.sqrMagnitude > 0.01f)
+                    facing = Vector3.SignedAngle(_movement.transform.forward, dir, Vector3.up);
+            }
+            _tumbleFacing = Mathf.MoveTowardsAngle(_tumbleFacing, facing, (rolling ? 900f : 480f) * dt);
+            // A roll cut short (wall, ledge) eases upright instead of snapping in one frame.
+            _spin = rolling ? spin : Mathf.MoveTowards(_spin, _spin > 180f ? 360f : 0f, 1500f * dt);
+            _tilt = rolling ? tilt : Mathf.MoveTowards(_tilt, 0f, 200f * dt);
+            _drop = rolling ? Mathf.Sin(u * Mathf.PI) * 0.15f : Mathf.MoveTowards(_drop, 0f, dt);
+            const float pivot = 0.55f;
+            var rotation = Quaternion.Euler(0f, _tumbleFacing, 0f) * Quaternion.Euler(_spin, 0f, _tilt);
+            frame.localRotation = _restFrameRotation * rotation;
+            frame.localPosition = _restFramePosition + Vector3.up * pivot - rotation * (Vector3.up * pivot) - Vector3.up * _drop;
         }
 
         // ------------------------------------------------------------------ body

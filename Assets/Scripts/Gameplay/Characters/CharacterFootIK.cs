@@ -70,7 +70,8 @@ namespace WarOfNyx.Gameplay.Characters
             var cam = Camera.main;
             bool near = cam == null || (cam.transform.position - transform.position).sqrMagnitude < MaxCameraDistance * MaxCameraDistance;
             // Display puppets (menu, showcase) have no movement: they always stand on the ground.
-            bool grounded = _movement == null || (_movement.State.Mode != LocomotionMode.Airborne && _movement.State.Mode != LocomotionMode.Sliding);
+            bool grounded = _movement == null || (_movement.State.Mode != LocomotionMode.Airborne && _movement.State.Mode != LocomotionMode.Sliding
+                                                  && _movement.State.Mode != LocomotionMode.Rolling);
             bool active = near && grounded && (_controller == null || (!_controller.Seated && !_controller.Dead));
             _weight = Mathf.MoveTowards(_weight, active ? 1f : 0f, dt * 6f);
             if (_weight <= 0.001f)

@@ -33,6 +33,8 @@ namespace WarOfNyx.Controls
         public const string Jump = "Jump";
         public const string Crouch = "Crouch";
         public const string Slide = "Slide";
+        /// <summary>Directional dodge-roll (one tap: toward the stick, or the facing at neutral).</summary>
+        public const string Roll = "Roll";
         public const string Reload = "Reload";
         public const string Interact = "Interact";
         public const string Melee = "Melee";
@@ -45,7 +47,7 @@ namespace WarOfNyx.Controls
 
         public static readonly string[] AllPlayerActions =
         {
-            Move, Look, Fire, Aim, Sprint, FreeLook, Jump, Crouch, Slide, Reload, Interact, Melee,
+            Move, Look, Fire, Aim, Sprint, FreeLook, Jump, Crouch, Slide, Roll, Reload, Interact, Melee,
             WeaponSlot1, WeaponSlot2, WeaponSlot3, NextWeapon, Medkit, Pause,
         };
 
@@ -76,7 +78,10 @@ namespace WarOfNyx.Controls
             AddButton(player, FreeLook, "<Keyboard>/leftAlt", "<Gamepad>/select");
             AddButton(player, Jump, "<Keyboard>/space", "<Gamepad>/buttonSouth");
             AddButton(player, Crouch, "<Keyboard>/c", "<Gamepad>/buttonEast");
-            AddButton(player, Slide, "<Keyboard>/leftCtrl", "<Gamepad>/leftShoulder");
+            // Gamepad: the left shoulder rolls; Slide shares the crouch button, which is how a pad slides anyway
+            // (crouch while sprinting): the movement model only slides above sprint entry speed, otherwise it crouches.
+            AddButton(player, Slide, "<Keyboard>/leftCtrl", "<Gamepad>/buttonEast");
+            AddButton(player, Roll, "<Keyboard>/v", "<Gamepad>/leftShoulder");
             AddButton(player, Reload, "<Keyboard>/r", "<Gamepad>/buttonWest");
             AddButton(player, Interact, "<Keyboard>/e", "<Gamepad>/buttonNorth");
             AddButton(player, Melee, "<Keyboard>/f", "<Gamepad>/rightShoulder");
